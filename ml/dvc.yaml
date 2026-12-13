@@ -1,0 +1,46 @@
+# Reproducible training pipeline:  cd ml && dvc repro
+# ml/data/raw (collected from the cluster by ml/src/collect.py) is versioned
+# with `dvc add`; everything below is derived from it and from params.yaml.
+stages:
+  featurize:
+    cmd: python -m ml.src.featurize
+    wdir: ..
+    deps:
+      - ml/data/raw
+      - ml/src/featurize.py
+      - ml/src/labels.py
+      - sentinel/detector/features.py
+    params:
+      - ml/params.yaml:
+          - label
+    outs:
+      - ml/data/processed/features.csv.gz
+  train:
+    cmd: python -m ml.src.train
+    wdir: ..
+    deps:
+      - ml/data/processed/features.csv.gz
+      - ml/src/train.py
+      - sentinel/detector/model.py
+    params:
+      - ml/params.yaml:
+          - train
+          - tune
+    outs:
+      - ml/models/detector.joblib
+    metrics:
+      - ml/metrics/train.json:
+          cache: false
+  evaluate:
+    cmd: python -m ml.src.evaluate
+    wdir: ..
+    deps:
+      - ml/data/processed/features.csv.gz
+      - ml/models/detector.joblib
+      - ml/src/evaluate.py
+    metrics:
+      - ml/metrics/eval.json:
+          cache: false
+    plots:
+      - ml/metrics/episodes.csv:
+          cache: false

@@ -1,0 +1,10 @@
+episode,fault,root_cause,detector_detected,detector_latency_s,alerts_detected,alerts_latency_s
+EP-185c84ed,errors,payments,True,52.0,True,142.0
+EP-fca4ffda,errors,orders,True,82.0,True,172.0
+EP-18aee41e,crash-loop,inventory,True,82.0,True,112.0
+EP-a779f825,redis-down,redis,True,22.0,True,112.0
+EP-70417ee3,db-pool,orders,False,,False,
+EP-1ce81986,latency,inventory,True,52.0,False,
+EP-33806616,cpu,inventory,False,,False,
+EP-3eb0d690,latency,payments,True,51.0,True,141.0
+EP-2e70a7a2,leak,payments,False,,False,

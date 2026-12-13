@@ -1,0 +1,23 @@
+# Full platform bring-up:
+#   namespaces → Vault → Kyverno → data stores → logging → monitoring → shop
+#   cd ansible && ansible-playbook site.yml            (or --tags vault,monitoring,...)
+- name: Sentinel platform
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - { role: k8s_base, tags: [base] }
+    - { role: vault, tags: [vault] }          # secrets first: Postgres and Grafana need them
+    - { role: kyverno, tags: [kyverno] }      # policies before any shop workload is (re)created
+    - { role: shop_data, tags: [data] }
+    - { role: elk, tags: [elk] }
+    - { role: monitoring, tags: [monitoring] }
+    - { role: shop_app, tags: [app] }
+  post_tasks:
+    - name: Verify Sentinel's guardrails (server-side dry-runs, nothing changes)
+      ansible.builtin.command: "{{ playbook_dir }}/../scripts/verify_guardrails.sh {{ kube_context }}"
+      register: guardrails
+      changed_when: false
+      tags: [kyverno, verify]
+    - name: Guardrail results
+      ansible.builtin.debug: { var: guardrails.stdout_lines }
+      tags: [kyverno, verify]

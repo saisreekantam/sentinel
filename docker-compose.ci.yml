@@ -1,0 +1,7 @@
+# CI override: expose internal services on the host so integration tests can
+# call them directly.  docker compose -f docker-compose.yml -f docker-compose.ci.yml up -d
+services:
+  orders:
+    ports: ["18001:8000"]
+  inventory:
+    ports: ["18002:8000"]

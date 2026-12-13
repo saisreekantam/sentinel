@@ -1,0 +1,48 @@
+# Sentinel's remediation identity (used from phase 5). Least privilege: it can
+# read the shop, roll back / restart / scale Deployments, tune HPAs and delete
+# pods. Nothing outside the shop namespace, no Secrets, no deletes of workloads.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ sentinel_namespace }}
+  labels: { app.kubernetes.io/part-of: sentinel }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ remediator_service_account }}
+  namespace: {{ sentinel_namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sentinel-remediator
+  namespace: {{ shop_namespace }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    verbs: [get, patch, update]
+  - apiGroups: [apps]
+    resources: [replicasets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods/log, services, endpoints, events, configmaps]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sentinel-remediator
+  namespace: {{ shop_namespace }}
+subjects:
+  - { kind: ServiceAccount, name: {{ remediator_service_account }}, namespace: {{ sentinel_namespace }} }
+roleRef: { kind: Role, name: sentinel-remediator, apiGroup: rbac.authorization.k8s.io }

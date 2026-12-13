@@ -1,0 +1,173 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: {{ monitoring_namespace }}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+    rule_files: [/etc/prometheus/rules.yml]
+    scrape_configs:
+      - job_name: prometheus
+        static_configs: [{ targets: ["localhost:9090"] }]
+
+      # Shop services: any pod annotated prometheus.io/scrape=true.
+      - job_name: shop
+        kubernetes_sd_configs: [{ role: pod, namespaces: { names: [{{ shop_namespace }}] } }]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            regex: "true"
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_phase]
+            regex: Running
+            action: keep
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            regex: (.+)
+            target_label: __metrics_path__
+          - { source_labels: [__meta_kubernetes_namespace], target_label: namespace }
+          - { source_labels: [__meta_kubernetes_pod_name], target_label: pod }
+          - { source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_version], target_label: version }
+
+      # Sentinel's own components (detector scores, alarms, model info).
+      - job_name: sentinel
+        kubernetes_sd_configs: [{ role: pod, namespaces: { names: [{{ sentinel_namespace }}] } }]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            regex: "true"
+            action: keep
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - { source_labels: [__meta_kubernetes_pod_name], target_label: pod }
+
+      - job_name: kube-state-metrics
+        static_configs: [{ targets: ["kube-state-metrics:8080"] }]
+
+      # Container CPU / memory / throttling from the kubelet (via the API server proxy).
+      - job_name: cadvisor
+        scheme: https
+        tls_config: { ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        kubernetes_sd_configs: [{ role: node }]
+        relabel_configs:
+          - { target_label: __address__, replacement: "kubernetes.default.svc:443" }
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
+        metric_relabel_configs:
+          # Keep only what dashboards, alerts and Sentinel's detector use.
+          - source_labels: [__name__]
+            regex: container_(cpu_usage_seconds_total|memory_working_set_bytes|cpu_cfs_throttled_periods_total|cpu_cfs_periods_total|spec_memory_limit_bytes|oom_events_total)
+            action: keep
+          # Keep pod-level cgroups only (container=""). They exist on every
+          # runtime; per-container series don't (cri-dockerd omits them).
+          # Drop node/system cgroups, which have no pod.
+          - source_labels: [pod]
+            regex: ""
+            action: drop
+          - source_labels: [container]
+            regex: .+
+            action: drop
+
+  rules.yml: |
+    groups:
+      # Recording rules: per-service golden signals. Sentinel's detector reads these.
+      - name: shop-golden-signals
+        rules:
+          - record: service:http_requests:rate1m
+            expr: sum by (service) (rate(http_requests_total[1m]))
+          - record: service:http_errors:ratio1m
+            expr: |
+              sum by (service) (rate(http_requests_total{status=~"5.."}[1m]))
+                / sum by (service) (rate(http_requests_total[1m]))
+          - record: service:http_latency_p95:1m
+            expr: histogram_quantile(0.95, sum by (service, le) (rate(http_request_duration_seconds_bucket[1m])))
+          - record: service:downstream_errors:rate1m
+            expr: sum by (service, target) (rate(downstream_requests_total{outcome=~"5..|error|timeout"}[1m]))
+          - record: pod:cpu_usage:rate1m
+            expr: sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container=""}[1m]))
+          - record: pod:memory_working_set:bytes
+            expr: sum by (namespace, pod) (container_memory_working_set_bytes{container=""})
+
+      # Baseline alerts (benchmark configuration 1). Each names a runbook action.
+      - name: shop-alerts
+        rules:
+          - alert: HighErrorRate
+            expr: service:http_errors:ratio1m > {{ alert_error_ratio }}
+            for: 2m
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ '{{' }} $labels.service {{ '}}' }}: {{ '{{' }} $value | humanizePercentage {{ '}}' }} of requests failing"
+              runbook: "Check recent deploys of this service; roll back if one coincides. Otherwise check its dependencies."
+          - alert: HighLatencyP95
+            expr: service:http_latency_p95:1m > {{ alert_p95_latency_s }}
+            for: 2m
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ '{{' }} $labels.service {{ '}}' }}: p95 latency {{ '{{' }} $value | humanizeDuration {{ '}}' }}"
+              runbook: "Check CPU throttling and downstream latency; scale out if saturated."
+          - alert: PodCrashLooping
+            expr: increase(kube_pod_container_status_restarts_total{namespace="{{ shop_namespace }}"}[10m]) > 2
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ '{{' }} $labels.pod {{ '}}' }} restarted {{ '{{' }} $value | humanize {{ '}}' }} times in 10m"
+              runbook: "Read the previous container's logs; roll back if a deploy introduced it."
+          - alert: PodNotReady
+            expr: sum by (namespace, pod) (kube_pod_status_ready{namespace="{{ shop_namespace }}", condition="false"}) > 0
+            for: 5m
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ '{{' }} $labels.pod {{ '}}' }} not ready for 5m"
+              runbook: "Describe the pod; check readiness probe failures and dependencies."
+          - alert: DeploymentReplicasMismatch
+            expr: |
+              kube_deployment_spec_replicas{namespace="{{ shop_namespace }}"}
+                != kube_deployment_status_replicas_available{namespace="{{ shop_namespace }}"}
+            for: 5m
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ '{{' }} $labels.deployment {{ '}}' }} has fewer available replicas than desired"
+              runbook: "Check for pending pods (capacity) or failing new pods (bad rollout)."
+          - alert: PodMemoryNearLimit
+            expr: |
+              max by (namespace, pod) (container_memory_working_set_bytes{namespace="{{ shop_namespace }}", container=""})
+                / max by (namespace, pod) (container_spec_memory_limit_bytes{namespace="{{ shop_namespace }}", container=""} > 0)
+                > {{ alert_memory_ratio }}
+            for: 5m
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ '{{' }} $labels.pod {{ '}}' }} at {{ '{{' }} $value | humanizePercentage {{ '}}' }} of its memory limit"
+              runbook: "Possible leak: restart the pod; raise the limit only if usage is legitimate."
+          - alert: CPUThrottlingHigh
+            expr: |
+              sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="{{ shop_namespace }}"}[5m]))
+                / sum by (namespace, pod) (rate(container_cpu_cfs_periods_total{namespace="{{ shop_namespace }}"}[5m]))
+                > {{ alert_throttle_ratio }}
+            for: 5m
+            labels: { severity: warning }
+            annotations:
+              summary: "{{ '{{' }} $labels.pod {{ '}}' }} throttled {{ '{{' }} $value | humanizePercentage {{ '}}' }} of the time"
+              runbook: "Scale out or raise the CPU limit."
+          - alert: HPAAtMaxReplicas
+            expr: |
+              kube_horizontalpodautoscaler_status_current_replicas{namespace="{{ shop_namespace }}"}
+                >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="{{ shop_namespace }}"}
+            for: 5m
+            labels: { severity: warning }
+            annotations:
+              summary: "HPA {{ '{{' }} $labels.horizontalpodautoscaler {{ '}}' }} is pinned at max replicas"
+              runbook: "Autoscaling has run out of room; raise maxReplicas or find what is consuming CPU."
+          - alert: ScrapeTargetDown
+            expr: up{job="shop"} == 0
+            for: 2m
+            labels: { severity: critical }
+            annotations:
+              summary: "{{ '{{' }} $labels.pod {{ '}}' }} is not exposing metrics"
+              runbook: "The pod is up but unresponsive, or was killed; check events."

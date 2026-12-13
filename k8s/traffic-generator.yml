@@ -1,0 +1,77 @@
+# Steady background traffic for the shop, so Kibana and (later) Sentinel's
+# anomaly detector always have a baseline to look at.
+#   kubectl -n shop apply -f k8s/traffic-generator.yml
+#   kubectl -n shop scale deploy/traffic-generator --replicas=4   # load test → HPA scales
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traffic-generator
+  namespace: shop
+data:
+  traffic.py: |
+    import json, math, os, random, time, urllib.request, urllib.error
+
+    BASE = os.environ.get("TARGET", "http://frontend:8000")
+    ORDERS = os.environ.get("ORDERS", "http://orders:8000")
+    # Normal traffic isn't flat: the rate drifts between RPS_MIN and RPS_MAX over
+    # PERIOD_S (a compressed "day") with some jitter, so the anomaly detector
+    # learns ordinary load variation instead of a constant.
+    RPS_MIN = float(os.environ.get("RPS_MIN", os.environ.get("RPS", "2")))
+    RPS_MAX = float(os.environ.get("RPS_MAX", os.environ.get("RPS", "5")))
+    PERIOD_S = float(os.environ.get("PERIOD_S", "1200"))
+
+    def current_rps():
+        phase = (1 + math.sin(2 * math.pi * time.time() / PERIOD_S)) / 2
+        return max(0.5, (RPS_MIN + (RPS_MAX - RPS_MIN) * phase) * random.uniform(0.85, 1.15))
+    CARDS = ["4111111111111111"] * 9 + ["4111111111110000"]  # ~10% declined
+
+    def call(url, data=None):
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"} if data else {})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except Exception:
+            return 0
+
+    while True:
+        start = time.time()
+        if random.random() < 0.7:
+            call(BASE + "/")
+        else:
+            body = {"product_id": random.randint(1, 6), "quantity": random.randint(1, 2), "card_number": random.choice(CARDS)}
+            if call(ORDERS + "/orders", json.dumps(body).encode()) == 409:
+                # Out of stock: put some back so the shop never runs dry.
+                call("http://inventory:8000/release", json.dumps({"product_id": body["product_id"], "quantity": 20}).encode())
+        time.sleep(max(0.0, 1.0 / current_rps() - (time.time() - start)))
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traffic-generator
+  namespace: shop
+  labels: { app: traffic-generator, tier: tooling }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: traffic-generator }
+  template:
+    metadata:
+      labels: { app: traffic-generator, tier: tooling }
+    spec:
+      containers:
+        - name: traffic
+          image: python:3.12-slim
+          command: ["python", "-u", "/app/traffic.py"]
+          env:
+            - { name: RPS_MIN, value: "2" }
+            - { name: RPS_MAX, value: "5" }
+            - { name: PERIOD_S, value: "1200" }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+          volumeMounts: [{ name: script, mountPath: /app }]
+      volumes:
+        - name: script
+          configMap: { name: traffic-generator }

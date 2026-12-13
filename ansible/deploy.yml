@@ -1,0 +1,12 @@
+# Application deploy, run by Jenkins on every push:
+#   IMAGE_TAG=<sha> GIT_SHA=<sha> BUILD_NUMBER=<n> ansible-playbook deploy.yml
+# The vault role is idempotent; here it mainly makes sure Vault is unsealed
+# (it seals itself whenever the cluster restarts) so new pods get their secrets.
+- name: Deploy shop services
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - k8s_base
+    - vault
+    - shop_data
+    - shop_app

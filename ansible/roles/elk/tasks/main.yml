@@ -1,0 +1,95 @@
+- name: Checksum the Logstash pipeline (pods restart when it changes)
+  ansible.builtin.set_fact:
+    logstash_config_checksum: "{{ lookup('template', 'logstash-config.yml.j2') | hash('sha1') }}"
+
+- name: Apply Elasticsearch, Logstash, Kibana and Filebeat
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    apply: true
+    definition: "{{ lookup('template', item) | from_yaml_all | list }}"
+  loop:
+    - elasticsearch.yml.j2
+    - logstash-config.yml.j2
+    - logstash.yml.j2
+    - kibana.yml.j2
+    - filebeat.yml.j2
+
+- name: Wait for Elasticsearch
+  kubernetes.core.k8s_info:
+    context: "{{ kube_context }}"
+    kind: StatefulSet
+    namespace: "{{ logging_namespace }}"
+    name: elasticsearch
+  register: es
+  until: (es.resources[0].status.readyReplicas | default(0)) >= 1
+  retries: 120   # a fresh cluster first pulls the ~1 GB image
+  delay: 5
+
+- name: Wait for Logstash and Kibana
+  kubernetes.core.k8s_info:
+    context: "{{ kube_context }}"
+    kind: Deployment
+    namespace: "{{ logging_namespace }}"
+    name: "{{ item }}"
+    wait: true
+    wait_condition: { type: Available, status: "True" }
+    wait_timeout: 420
+  loop: [logstash, kibana]
+
+- name: Dashboard bundle (data views, visualisations, dashboard)
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: kibana-dashboards
+        namespace: "{{ logging_namespace }}"
+      data:
+        dashboards.ndjson: "{{ lookup('file', 'kibana/shop-dashboard.ndjson') }}"
+
+# Kibana isn't reachable from the host on every minikube driver, so the import
+# runs as a Job inside the cluster. Re-running the role replaces the Job.
+- name: Remove previous dashboard import Job
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: absent
+    kind: Job
+    namespace: "{{ logging_namespace }}"
+    name: kibana-dashboard-import
+    wait: true
+    delete_options: { propagationPolicy: Foreground }
+
+- name: Import Kibana dashboards
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    wait: true
+    wait_condition: { type: Complete, status: "True" }
+    wait_timeout: 300
+    definition:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: kibana-dashboard-import
+        namespace: "{{ logging_namespace }}"
+      spec:
+        backoffLimit: 5
+        template:
+          spec:
+            restartPolicy: OnFailure
+            containers:
+              - name: import
+                image: curlimages/curl:8.10.1
+                command: ["sh", "-c"]
+                args:
+                  - >-
+                    curl -sf -X POST 'http://kibana:5601/api/saved_objects/_import?overwrite=true'
+                    -H 'kbn-xsrf: true' --form file=@/bundle/dashboards.ndjson -o /tmp/r.json
+                    && cat /tmp/r.json && grep -q '"success":true' /tmp/r.json
+                volumeMounts: [{ name: bundle, mountPath: /bundle }]
+            volumes:
+              - name: bundle
+                configMap: { name: kibana-dashboards }

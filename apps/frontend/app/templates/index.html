@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel Shop</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#2f5bea; --ok:#127a3e; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1218; --card:#171b23; --ink:#e6e8ec; --muted:#9aa1ad; --line:#272c36; --accent:#7c9cff; --ok:#4cc38a; --bad:#ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:20px 16px; border-bottom:1px solid var(--line); background:var(--card); }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:var(--muted); }
+  main { max-width:1000px; margin:0 auto; padding:16px; }
+  .flash { padding:10px 14px; border-radius:8px; margin-bottom:16px; border:1px solid var(--line); background:var(--card); }
+  .flash.success { border-color:var(--ok); color:var(--ok); }
+  .flash.error { border-color:var(--bad); color:var(--bad); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .card h3 { margin:0 0 4px; font-size:16px; }
+  .price { font-weight:600; }
+  .stock { color:var(--muted); font-size:13px; }
+  form { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap; }
+  input { padding:7px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); min-width:0; }
+  input[name=quantity] { width:64px; }
+  input[name=card_number] { flex:1; }
+  button { padding:7px 12px; border:0; border-radius:6px; background:var(--accent); color:#fff; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); font-size:14px; }
+  .table-wrap { overflow-x:auto; }
+  h2 { font-size:17px; margin:24px 0 10px; }
+  footer { color:var(--muted); font-size:12px; padding:24px 16px; text-align:center; }
+  code { font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sentinel Shop</h1>
+  <p>{{ banner }}</p>
+</header>
+<main>
+  {% if msg %}<div class="flash {{ level }}">{{ msg }}</div>{% endif %}
+  {% for e in errors %}<div class="flash error">{{ e }}</div>{% endfor %}
+
+  <div class="grid">
+  {% for p in products %}
+    <div class="card">
+      <h3>{{ p.name }}</h3>
+      <div class="price">₹{{ "{:,.2f}".format(p.price) }}</div>
+      <div class="stock">{{ p.sku }} · {{ p.stock }} in stock</div>
+      <form method="post" action="/buy">
+        <input type="hidden" name="product_id" value="{{ p.id }}">
+        <input type="number" name="quantity" value="1" min="1" max="100" aria-label="Quantity">
+        <input type="text" name="card_number" value="4111111111111111" inputmode="numeric" aria-label="Card number">
+        <button type="submit">Buy</button>
+      </form>
+    </div>
+  {% endfor %}
+  </div>
+
+  <h2>Recent orders</h2>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Order</th><th>Product</th><th>Qty</th><th>Total</th><th>Status</th></tr>
+    {% for o in orders %}
+    <tr>
+      <td><code>{{ o.order_id[:8] }}</code></td>
+      <td>{{ names.get(o.product_id, o.product_id) }}</td>
+      <td>{{ o.quantity }}</td>
+      <td>₹{{ "{:,.2f}".format(o.total) }}</td>
+      <td>{{ o.status }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5">No orders yet.</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</main>
+<footer>
+  frontend v{{ settings.app_version }} · commit <code>{{ settings.git_sha }}</code> · build #{{ settings.build_number }}
+</footer>
+</body>
+</html>

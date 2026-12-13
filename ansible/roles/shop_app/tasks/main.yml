@@ -1,0 +1,75 @@
+- name: Show what is being deployed
+  ansible.builtin.debug:
+    msg: "Deploying {{ registry }}/sentinel-*:{{ image_tag }} (commit {{ git_sha }}, build {{ build_number }}) to {{ kube_context }}/{{ shop_namespace }}"
+
+# The fault ConfigMaps are owned by the benchmark's fault injector after the
+# first deploy, so only create them if they don't exist yet.
+- name: Find existing fault ConfigMaps
+  kubernetes.core.k8s_info:
+    context: "{{ kube_context }}"
+    kind: ConfigMap
+    namespace: "{{ shop_namespace }}"
+    label_selectors: ["sentinel.io/role=fault-config"]
+  register: existing_faults
+
+- name: Render manifests
+  ansible.builtin.set_fact:
+    shop_manifests: >-
+      {{ shop_manifests | default([]) +
+         (lookup('template', 'service.yml.j2') | from_yaml_all | list
+          | rejectattr('kind', 'equalto', 'ConfigMap') | list) }}
+    fault_configmaps: >-
+      {{ fault_configmaps | default([]) +
+         (lookup('template', 'service.yml.j2') | from_yaml_all | list
+          | selectattr('kind', 'equalto', 'ConfigMap') | list) }}
+  loop: "{{ shop_services }}"
+  loop_control: { label: "{{ item.name }}" }
+
+- name: Create fault ConfigMaps that don't exist yet
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    definition: "{{ item }}"
+  loop: "{{ fault_configmaps }}"
+  loop_control: { label: "{{ item.metadata.name }}" }
+  when: item.metadata.name not in (existing_faults.resources | map(attribute='metadata.name') | list)
+
+# A Deployment's replica count belongs to its HPA after the first deploy, so
+# `replicas` is set only when the Deployment is new; re-applies leave it alone.
+- name: Find existing Deployments
+  kubernetes.core.k8s_info:
+    context: "{{ kube_context }}"
+    kind: Deployment
+    namespace: "{{ shop_namespace }}"
+    label_selectors: ["tier=app"]
+  register: existing_deploys
+
+- name: Apply Deployments, Services, HPAs and PDBs
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    apply: true
+    definition: >-
+      {{ item if item.kind != 'Deployment'
+         or item.metadata.name in (existing_deploys.resources | map(attribute='metadata.name') | list)
+         else item | combine({'spec': {'replicas': (shop_services | selectattr('name', 'equalto', item.metadata.name) | first).replicas}}, recursive=true) }}
+  loop: "{{ shop_manifests }}"
+  loop_control: { label: "{{ item.kind }}/{{ item.metadata.name }}" }
+
+- name: Wait for rolling updates to finish
+  ansible.builtin.command: >-
+    kubectl --context {{ kube_context }} -n {{ shop_namespace }}
+    rollout status deployment/{{ item.name }} --timeout={{ rollout_timeout }}s
+  loop: "{{ shop_services }}"
+  loop_control: { label: "{{ item.name }}" }
+  changed_when: false
+# Deploy history (commit, build, time) is kept on the ReplicaSets via the
+# change-cause annotation and pod-template annotations; Sentinel reads it there.
+
+- name: Remove the pre-Vault database Secret
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: absent
+    kind: Secret
+    namespace: "{{ shop_namespace }}"
+    name: shop-db

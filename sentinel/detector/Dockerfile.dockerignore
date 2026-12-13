@@ -1,0 +1,6 @@
+*
+!sentinel/__init__.py
+!sentinel/detector/
+!ml/models/detector.joblib
+!ml/models/metadata.json
+**/__pycache__

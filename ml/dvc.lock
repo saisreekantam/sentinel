@@ -1,0 +1,108 @@
+schema: '2.0'
+stages:
+  featurize:
+    cmd: python -m ml.src.featurize
+    deps:
+    - path: ml/data/raw
+      hash: md5
+      md5: 926ec54f09b57723e05b0e28707c2407.dir
+      size: 133154
+      nfiles: 3
+    - path: ml/src/featurize.py
+      hash: md5
+      md5: c7b887e598410b4d56eb076ed9fe51d3
+      size: 1880
+    - path: ml/src/labels.py
+      hash: md5
+      md5: 855d51c0650931a21680fddb8f0f33c0
+      size: 3335
+    - path: sentinel/detector/features.py
+      hash: md5
+      md5: 3edd0d4cfbb906c6938d51532bc0034c
+      size: 4631
+    params:
+      ml/params.yaml:
+        label:
+          onset_ignore_s: 90
+          tail_s: 30
+          recovery_ignore_s: 150
+    outs:
+    - path: ml/data/processed/features.csv.gz
+      hash: md5
+      md5: 6cadf99c910c8c517053330a9e1827c9
+      size: 52993
+  train:
+    cmd: python -m ml.src.train
+    deps:
+    - path: ml/data/processed/features.csv.gz
+      hash: md5
+      md5: 6cadf99c910c8c517053330a9e1827c9
+      size: 52993
+    - path: ml/src/train.py
+      hash: md5
+      md5: 7ddb9a66aa0d4748773df111876e9281
+      size: 3270
+    - path: sentinel/detector/model.py
+      hash: md5
+      md5: 359ec0f6c1a81389ff153c06842d296a
+      size: 5285
+    params:
+      ml/params.yaml:
+        train:
+          model: forest+zscore
+          n_estimators: 200
+          max_samples: 256
+          random_state: 42
+          z_ref: 4.0
+          scale_floors:
+            req_rate: 0.5
+            err_ratio: 0.01
+            log_p95_ms: 0.15
+            downstream_err_rate: 0.05
+            cpu_cores: 0.01
+            cpu_per_req: 0.003
+            mem_mb: 6.0
+            mem_slope_mb: 3.0
+            restarts: 0.1
+            not_ready: 0.1
+            error_log_ratio: 0.01
+            warn_logs: 2.0
+        tune:
+          persistence:
+          - 1
+          - 2
+          - 3
+          max_false_alarms_per_hour: 2.0
+    outs:
+    - path: ml/metrics/train.json
+      hash: md5
+      md5: 159535d0b6c48412038a0864744726cd
+      size: 202
+    - path: ml/models/detector.joblib
+      hash: md5
+      md5: f773ec89019356507bad104c2307125f
+      size: 5562624
+  evaluate:
+    cmd: python -m ml.src.evaluate
+    deps:
+    - path: ml/data/processed/features.csv.gz
+      hash: md5
+      md5: 6cadf99c910c8c517053330a9e1827c9
+      size: 52993
+    - path: ml/models/detector.joblib
+      hash: md5
+      md5: f773ec89019356507bad104c2307125f
+      size: 5562624
+    - path: ml/src/evaluate.py
+      hash: md5
+      md5: 32235f4a875ab8721b94cc08b4207d78
+      size: 3157
+    outs:
+    - path: ml/metrics/episodes.csv
+      hash: md5
+      md5: c75c1eb309fc070c1f3f442a406924fd
+      size: 513
+    - path: ml/metrics/eval.json
+      hash: md5
+      md5: f29a97f0090312006f1c9771ad69cd06
+      size: 335

@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logstash-pipeline
+  namespace: {{ logging_namespace }}
+data:
+  logstash.yml: |
+    api.http.host: "0.0.0.0"
+    pipeline.ecs_compatibility: disabled
+    xpack.monitoring.enabled: false
+  pipeline.conf: |
+    input {
+      beats { port => 5044 }
+    }
+
+    filter {
+      # Shop services write one JSON object per line. Parse it into [app] so the
+      # fields (service, level, status, latency_ms, git_sha, request_id ...) are
+      # searchable without clashing with Filebeat's own fields.
+      if [kubernetes][namespace] == "{{ shop_namespace }}" and [message] =~ /^\{/ {
+        json {
+          source => "message"
+          target => "app"
+          skip_on_invalid_json => true
+        }
+        if [app][@timestamp] {
+          date { match => ["[app][@timestamp]", "ISO8601"] target => "@timestamp" }
+        }
+        if [app][message] { mutate { replace => { "message" => "%{[app][message]}" } } }
+        mutate {
+          add_field => { "[@metadata][index]" => "{{ shop_log_index }}" }
+          remove_field => ["[app][@timestamp]"]
+        }
+        if [app][level] in ["ERROR", "CRITICAL"] { mutate { add_tag => ["error"] } }
+        if [app][latency_ms] and [app][latency_ms] > 1000 { mutate { add_tag => ["slow"] } }
+      } else {
+        mutate { add_field => { "[@metadata][index]" => "{{ other_log_index }}" } }
+      }
+    }
+
+    output {
+      elasticsearch {
+        hosts => ["http://elasticsearch:9200"]
+        index => "%{[@metadata][index]}"
+      }
+    }

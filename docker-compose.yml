@@ -1,0 +1,67 @@
+# Local development and CI integration tests: the full shop with Postgres and Redis.
+#   docker compose up -d --build        → http://localhost:8088
+# In Kubernetes the same images run from k8s manifests rendered by Ansible.
+name: sentinel-shop
+
+x-service: &service
+  restart: unless-stopped
+  environment: &env
+    DATABASE_URL: postgresql+psycopg://shop:${POSTGRES_PASSWORD:-shop-dev-password}@postgres:5432/shop
+    REDIS_URL: redis://redis:6379/0
+    INVENTORY_URL: http://inventory:8000
+    PAYMENTS_URL: http://payments:8000
+    ORDERS_URL: http://orders:8000
+  depends_on: &infra
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shop-dev-password}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      retries: 10
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  inventory:
+    <<: *service
+    image: ${REGISTRY:-saivenkat1507}/sentinel-inventory:${IMAGE_TAG:-latest}
+    build: { context: ./apps, args: { SERVICE: inventory, GIT_SHA: "${GIT_SHA:-dev}", BUILD_NUMBER: "${BUILD_NUMBER:-0}" } }
+
+  payments:
+    <<: *service
+    image: ${REGISTRY:-saivenkat1507}/sentinel-payments:${IMAGE_TAG:-latest}
+    build: { context: ./apps, args: { SERVICE: payments, GIT_SHA: "${GIT_SHA:-dev}", BUILD_NUMBER: "${BUILD_NUMBER:-0}" } }
+
+  orders:
+    <<: *service
+    image: ${REGISTRY:-saivenkat1507}/sentinel-orders:${IMAGE_TAG:-latest}
+    build: { context: ./apps, args: { SERVICE: orders, GIT_SHA: "${GIT_SHA:-dev}", BUILD_NUMBER: "${BUILD_NUMBER:-0}" } }
+    depends_on:
+      <<: *infra
+      inventory: { condition: service_healthy }
+      payments: { condition: service_healthy }
+
+  frontend:
+    <<: *service
+    image: ${REGISTRY:-saivenkat1507}/sentinel-frontend:${IMAGE_TAG:-latest}
+    build: { context: ./apps, args: { SERVICE: frontend, GIT_SHA: "${GIT_SHA:-dev}", BUILD_NUMBER: "${BUILD_NUMBER:-0}" } }
+    depends_on:
+      orders: { condition: service_healthy }
+      inventory: { condition: service_healthy }
+    ports: ["${FRONTEND_PORT:-8088}:8000"]
+
+volumes:
+  pgdata:

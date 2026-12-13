@@ -1,0 +1,10 @@
+# Runtime for the detector image. numpy / pandas / scikit-learn must match
+# ml/requirements.txt so the pickled model loads exactly as trained.
+numpy==2.1.3
+pandas==2.2.3
+scikit-learn==1.5.2
+joblib==1.4.2
+fastapi==0.115.6
+uvicorn==0.32.1
+httpx==0.28.1
+prometheus-client==0.21.1

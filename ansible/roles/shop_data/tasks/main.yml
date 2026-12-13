@@ -1,0 +1,46 @@
+- name: Postgres and Redis
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    apply: true   # apply (not merge) so fields removed from the template are removed
+    definition: "{{ lookup('template', item) | from_yaml_all | list }}"
+  loop:
+    - postgres.yml.j2
+    - redis.yml.j2
+
+- name: Wait for Postgres
+  kubernetes.core.k8s_info:
+    context: "{{ kube_context }}"
+    kind: StatefulSet
+    namespace: "{{ shop_namespace }}"
+    name: postgres
+  register: pg
+  until: (pg.resources[0].status.readyReplicas | default(0)) >= 1
+  retries: 40
+  delay: 5
+
+- name: Wait for Redis
+  kubernetes.core.k8s_info:
+    context: "{{ kube_context }}"
+    kind: Deployment
+    namespace: "{{ shop_namespace }}"
+    name: redis
+    wait: true
+    wait_condition: { type: Available, status: "True" }
+    wait_timeout: 180
+
+# POSTGRES_PASSWORD_FILE only applies when the data directory is first created.
+# Set the password explicitly so an existing volume follows Vault too (and so a
+# password changed in Vault takes effect). The value is read from the file the
+# Vault Agent rendered inside the pod; it never passes through Ansible.
+- name: Set the shop user's password from Vault
+  ansible.builtin.command:
+    cmd: >-
+      kubectl --context {{ kube_context }} -n {{ shop_namespace }} exec -i postgres-0 -c postgres --
+      sh -c 'psql -q -U shop -d shop -v ON_ERROR_STOP=1 -v pw="$(cat /vault/secrets/pg-password)"'
+    stdin: "ALTER USER shop PASSWORD :'pw';"
+  changed_when: false
+  retries: 10
+  delay: 5
+  register: pg_pw
+  until: pg_pw.rc == 0

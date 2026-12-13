@@ -1,0 +1,36 @@
+# Sentinel components. Phase 3: the anomaly detector.
+- name: Sentinel namespace
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ sentinel_namespace }}"
+        labels: { app.kubernetes.io/part-of: sentinel }
+
+- name: Deploy the detector ({{ detector_tag }})
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    apply: true
+    definition: "{{ lookup('template', 'detector.yml.j2') | from_yaml_all | list }}"
+
+- name: Wait for the rollout (ready = it has scored a window)
+  ansible.builtin.command: >-
+    kubectl --context {{ kube_context }} -n {{ sentinel_namespace }}
+    rollout status deployment/sentinel-detector --timeout=300s
+  changed_when: false
+
+- name: Model the detector is serving
+  ansible.builtin.command: >-
+    kubectl --context {{ kube_context }} -n {{ sentinel_namespace }} exec deploy/sentinel-detector --
+    python -c "import json,urllib.request as u; s=json.load(u.urlopen('http://127.0.0.1:8000/status'));
+    print(s['model'].get('model_version'), s['threshold'], s['last'].get('system_score'))"
+  register: detector_status
+  changed_when: false
+
+- name: Show it
+  ansible.builtin.debug:
+    msg: "detector model v{{ detector_status.stdout.split()[0] }}, threshold {{ detector_status.stdout.split()[1] }}, current system score {{ detector_status.stdout.split()[2] }}"

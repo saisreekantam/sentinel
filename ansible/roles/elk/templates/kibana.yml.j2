@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: kibana
+  namespace: {{ logging_namespace }}
+  labels: { app: kibana }
+spec:
+  type: NodePort
+  selector: { app: kibana }
+  ports: [{ name: http, port: 5601, nodePort: {{ kibana_node_port }} }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kibana
+  namespace: {{ logging_namespace }}
+  labels: { app: kibana }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: kibana }
+  template:
+    metadata:
+      labels: { app: kibana }
+    spec:
+      containers:
+        - name: kibana
+          image: docker.elastic.co/kibana/kibana:{{ elastic_version }}
+          env:
+            - { name: ELASTICSEARCH_HOSTS, value: "http://elasticsearch:9200" }
+            - { name: NODE_OPTIONS, value: "--max-old-space-size=512" }
+            - { name: TELEMETRY_OPTIN, value: "false" }
+          ports: [{ containerPort: 5601 }]
+          readinessProbe:
+            httpGet: { path: /api/status, port: 5601 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 900Mi }

@@ -1,0 +1,106 @@
+{% set filebeat_config %}
+filebeat.inputs:
+  - type: filestream
+    id: k8s-containers
+    paths: [/var/log/containers/*.log]
+    # Every file here is a symlink (→ /var/log/pods → /var/lib/docker/containers);
+    # filestream skips symlinks unless told otherwise.
+    prospector.scanner.symlinks: true
+    # Only ship the namespaces we care about; skip ELK's own chatter.
+    prospector.scanner.exclude_files: ['.*_{{ logging_namespace }}_.*', '.*_kube-system_.*']
+    parsers:
+      - container: { stream: all, format: auto }
+    processors:
+      - add_kubernetes_metadata:
+          host: ${NODE_NAME}
+          matchers:
+            - logs_path: { logs_path: /var/log/containers/ }
+processors:
+  - drop_fields:
+      fields: [agent, ecs, input, host.os, log.offset]
+      ignore_missing: true
+output.logstash:
+  hosts: ["logstash:5044"]
+logging.level: warning
+{% endset %}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: filebeat
+  namespace: {{ logging_namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sentinel-filebeat
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, pods, nodes]
+    verbs: [get, watch, list]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sentinel-filebeat
+subjects:
+  - { kind: ServiceAccount, name: filebeat, namespace: {{ logging_namespace }} }
+roleRef:
+  { kind: ClusterRole, name: sentinel-filebeat, apiGroup: rbac.authorization.k8s.io }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filebeat-config
+  namespace: {{ logging_namespace }}
+data:
+  filebeat.yml: |
+{{ filebeat_config | indent(4, first=True) }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: filebeat
+  namespace: {{ logging_namespace }}
+  labels: { app: filebeat }
+spec:
+  selector:
+    matchLabels: { app: filebeat }
+  template:
+    metadata:
+      labels: { app: filebeat }
+      annotations:
+        # Roll the pods when the config changes.
+        checksum/config: "{{ filebeat_config | hash('sha1') }}"
+    spec:
+      serviceAccountName: filebeat
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: filebeat
+          image: docker.elastic.co/beats/filebeat:{{ elastic_version }}
+          args: ["-c", "/etc/filebeat.yml", "-e"]
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          securityContext: { runAsUser: 0 }
+          resources:
+            requests: { cpu: 50m, memory: 100Mi }
+            # A log storm (e.g. many pods restarting) must not starve the node.
+            limits: { cpu: 300m, memory: 200Mi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/filebeat.yml, subPath: filebeat.yml, readOnly: true }
+            - { name: data, mountPath: /usr/share/filebeat/data }
+            - { name: varlog, mountPath: /var/log, readOnly: true }
+            # With the docker runtime, /var/log/pods/*/0.log symlinks into here.
+            - { name: dockerlogs, mountPath: /var/lib/docker/containers, readOnly: true }
+      volumes:
+        - name: dockerlogs
+          hostPath: { path: /var/lib/docker/containers }
+        - name: config
+          configMap: { name: filebeat-config, defaultMode: 0640 }
+        - name: varlog
+          hostPath: { path: /var/log }
+        - name: data
+          hostPath: { path: /var/lib/filebeat-data, type: DirectoryOrCreate }

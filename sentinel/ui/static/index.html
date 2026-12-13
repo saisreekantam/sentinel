@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel · incidents</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --ink: #1d232b; --muted: #66707d; --line: #e3e6ea;
+    --ok: #1f8a4c; --ok-bg: #e5f4ec; --bad: #c2362f; --bad-bg: #fbe9e7;
+    --warn: #a86a00; --warn-bg: #fff3d6; --info: #2f5fb3; --info-bg: #e7eefb; --hl: #fff6bf;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--ink); color: #fff; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  header .job { margin-left: auto; font-size: 13px; opacity: .9; }
+  main { display: grid; grid-template-columns: 340px 1fr; gap: 16px; padding: 16px 20px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  h3 { font-size: 18px; margin: 0; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .list-item { padding: 8px 10px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+  .list-item:hover { background: var(--bg); }
+  .list-item.active { border-color: var(--info); background: var(--info-bg); }
+  .list-item .sub { color: var(--muted); font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .ok { color: var(--ok); background: var(--ok-bg); }
+  .bad { color: var(--bad); background: var(--bad-bg); }
+  .warn { color: var(--warn); background: var(--warn-bg); }
+  .info { color: var(--info); background: var(--info-bg); }
+  .muted { color: var(--muted); }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--ink); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--ok); color: #fff; border-color: var(--ok); }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  button.small { padding: 1px 8px; font-size: 12px; }
+  input { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  tr.hl td { background: var(--hl); }
+  td.mono, .timeline .mono { white-space: nowrap; }
+  .human { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+  .ev { cursor: pointer; text-decoration: underline dotted; }
+  .bar { height: 8px; background: var(--info); border-radius: 4px; min-width: 2px; }
+  .claims li { margin-bottom: 6px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .timeline { list-style: none; padding: 0; margin: 0; }
+  .timeline li { display: grid; grid-template-columns: 150px 150px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .samples { display: flex; gap: 2px; flex-wrap: wrap; margin-top: 6px; }
+  .samples span { width: 10px; height: 18px; border-radius: 2px; }
+  .action-box { border: 2px solid var(--info); }
+  .action-box.blocked { border-color: var(--bad); }
+  .empty { color: var(--muted); padding: 30px; text-align: center; }
+  details pre { background: var(--bg); padding: 8px; border-radius: 6px; overflow: auto; max-height: 300px; }
+  .err { color: var(--bad); margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sentinel · incidents</h1>
+  <span class="job" id="job"></span>
+</header>
+<main>
+  <aside>
+    <div class="panel"><h2>Detector events</h2><div id="events"></div></div>
+    <div class="panel"><h2>Incidents</h2><div id="incidents"></div></div>
+  </aside>
+  <section id="detail"><div class="panel empty">Select an incident, or diagnose a detector event.</div></section>
+</main>
+<script>
+"use strict";
+// All untrusted text (LLM output, log lines, k8s messages) goes through textContent.
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  return el;
+}
+const STATUS = {
+  resolved: "ok", awaiting_approval: "info", executing: "warn", verifying: "warn", diagnosed: "info",
+  blocked: "bad", escalated: "bad", rolled_back: "bad", rejected: "muted",
+  VERIFIED: "ok", PARTIAL: "warn", REJECTED: "bad", open: "bad",
+};
+const badge = (s) => h("span", { class: "badge " + (STATUS[s] || "muted") }, String(s ?? "—").replace(/_/g, " "));
+const tick = (ok, label) => h("span", { class: "badge " + (ok ? "ok" : "bad") }, (ok ? "✓ " : "✗ ") + label);
+const time = (iso) => iso ? new Date(iso).toLocaleTimeString() : "—";
+const dt = (iso) => iso ? new Date(iso).toLocaleString() : "—";
+
+let selected = null, job = null, lastJobKey = "";
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+}
+const post = (path, data) => api(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify(data || {}) });
+
+async function refreshLists() {
+  const [events, incidents, jobs] = await Promise.all([api("/api/events"), api("/api/incidents"), api("/api/jobs")]);
+  job = jobs.current;
+  const jl = document.getElementById("job");
+  jl.textContent = job ? `⏳ ${job.kind} ${job.target}…`
+                 : jobs.last ? `last job: ${jobs.last.kind} ${jobs.last.target} — ${jobs.last.state}` +
+                               (jobs.last.error ? ` (${jobs.last.error})` : "") : "";
+
+  const ev = document.getElementById("events");
+  ev.replaceChildren(...(events.length ? events.map((e) => h("div", { class: "list-item" },
+    h("div", { class: "row" }, h("span", { class: "mono" }, e.event_id), badge(e.status),
+      e.incident_status ? h("span", { class: "muted" }, "→ incident") :
+        h("button", { class: "small", disabled: !!job, onclick: (x) => { x.stopPropagation(); diagnose(e.event_id); } },
+          "Diagnose")),
+    h("div", { class: "sub" }, `${dt(e.opened_at)} · peak ${e.peak_score ?? "—"} on ${e.top_service ?? "—"}`),
+    h("div", { class: "sub" }, (e.anomalous_services || []).join(", ")))) : [h("div", { class: "muted" }, "No detector events yet.")]));
+
+  const inc = document.getElementById("incidents");
+  inc.replaceChildren(...(incidents.length ? incidents.map((d) => h("div", {
+      class: "list-item" + (d.incident === selected ? " active" : ""), onclick: () => select(d.incident) },
+    h("div", { class: "row" }, h("span", { class: "mono" }, d.incident), badge(d.status)),
+    h("div", { class: "sub" }, `root cause ${d.root_cause ?? "?"} · ${d.diagnosis_status} · ${dt(d.opened_at)}`),
+    h("div", { class: "sub" }, d.action || (d.proposed_action ? `proposed: ${d.proposed_action.type}` : "")))) :
+    [h("div", { class: "muted" }, "No incidents yet.")]));
+
+  const key = JSON.stringify([jobs.current, jobs.last]);
+  if (key !== lastJobKey) {
+    lastJobKey = key;
+    if (selected) select(selected, true);
+    else if (jobs.last && jobs.last.state === "done") select(jobs.last.target, true);
+  } else if (selected && job && job.target === selected) select(selected, true);
+}
+
+async function diagnose(id) {
+  try { await post(`/api/events/${encodeURIComponent(id)}/diagnose`); selected = id; }
+  catch (e) { alert(e.message); }
+  refreshLists();
+}
+
+async function decide(id, kind) {
+  const by = document.getElementById("by").value.trim() || "operator";
+  const reason = kind === "reject" ? (prompt("Reason for rejecting?") ?? "") : "";
+  try { await post(`/api/incidents/${encodeURIComponent(id)}/${kind}`, { by, reason }); }
+  catch (e) { alert(e.message); }
+  localStorage.setItem("sentinel-by", by);
+  refreshLists();
+}
+
+function highlight(id) {
+  document.querySelectorAll("tr.hl").forEach((r) => r.classList.remove("hl"));
+  const row = document.getElementById("ev-" + id);
+  if (row) { row.classList.add("hl"); row.scrollIntoView({ behavior: "smooth", block: "center" }); }
+}
+const evChip = (id) => h("span", { class: "mono ev", onclick: () => highlight(id) }, id);
+
+async function select(id, quiet) {
+  selected = id;
+  if (location.hash !== "#" + id) history.replaceState(null, "", "#" + encodeURIComponent(id));
+  let d;
+  try { d = await api(`/api/incidents/${encodeURIComponent(id)}`); }
+  catch (e) { if (!quiet) document.getElementById("detail").replaceChildren(h("div", { class: "panel empty" }, e.message)); return; }
+  document.querySelectorAll("#incidents .list-item").forEach((el) =>
+    el.classList.toggle("active", el.querySelector(".mono").textContent === id));
+  document.getElementById("detail").replaceChildren(...render(d));
+}
+
+function render(d) {
+  const diag = d.diagnosis || {}, ans = diag.diagnosis || {}, verdict = diag.verdict || {};
+  const ev = (diag.evidence || {}).items || [], cands = diag.candidates || [];
+  const plan = d.plan, safety = d.safety, rec = d.recovery;
+  const out = [];
+
+  out.push(h("div", { class: "panel" },
+    h("div", { class: "row" }, h("h3", { class: "mono" }, d.incident), badge(d.status)),
+    h("div", { class: "row", style: "margin-top:8px" },
+      h("span", {}, "Root cause: "), h("b", {}, d.root_cause ?? "?"),
+      h("span", { class: "muted" }, "· diagnosis"), badge(d.diagnosis_status),
+      h("span", { class: "muted" }, `via ${d.diagnosis_source} · evidence support ${Math.round((d.support_rate ?? 0) * 100)}%`),
+      diag.llm_model && d.diagnosis_source !== "fallback" ? h("span", { class: "muted" }, `· ${diag.llm_model} · ${diag.seconds}s`) : null),
+    h("div", { class: "muted", style: "margin-top:4px" },
+      `Impacted: ${(d.impacted || []).join(", ") || "—"} · onset ${dt(d.onset)}`)));
+
+  // Action + safety + approval
+  const box = h("div", { class: "panel action-box" + (d.status === "blocked" ? " blocked" : "") }, h("h2", {}, ["executing", "verifying", "resolved", "rolled_back"].includes(d.status) ? "Remediation (applied)" : "Proposed remediation"));
+  const pa = d.proposed_action || {};
+  box.append(h("div", {}, plan ? h("b", {}, plan.description) : h("b", {}, `${pa.type ?? "none"} ${pa.target ?? ""}`)));
+  if (pa.reason) box.append(h("div", { class: "muted" }, "Reason: ", pa.reason,
+    ...(pa.evidence || []).flatMap((x) => [" ", evChip(x)])));
+  if (safety) {
+    box.append(h("div", { class: "row", style: "margin-top:10px" }, h("span", { class: "muted" }, "Safety check:"),
+      ...Object.entries(safety.checks).map(([k, v]) => tick(v, k.replace("_", " ")))));
+    if (safety.reasons.length) box.append(h("ul", { class: "err" }, ...safety.reasons.map((r) => h("li", {}, r))));
+  }
+  if (["blocked", "escalated", "rolled_back"].includes(d.status)) {
+    const last = (d.timeline || []).at(-1);
+    box.append(h("div", { class: "human" }, "Needs a human: Sentinel will not act on this incident.",
+      last ? h("div", { style: "font-weight:400" }, last.detail) : null));
+  }
+  if (plan && plan.notes && plan.notes.length) box.append(h("div", { class: "muted" }, plan.notes.join(" · ")));
+  if (d.status === "awaiting_approval") {
+    box.append(h("div", { class: "row", style: "margin-top:12px" },
+      h("input", { id: "by", placeholder: "your name", value: localStorage.getItem("sentinel-by") || "" }),
+      h("button", { class: "primary", disabled: !!job, onclick: () => decide(d.incident, "approve") }, "Approve & execute"),
+      h("button", { class: "danger", disabled: !!job, onclick: () => decide(d.incident, "reject") }, "Reject")));
+  }
+  if (plan) box.append(h("details", {}, h("summary", { class: "muted" }, "Exact operations and their inverse"),
+    h("pre", { class: "mono" }, JSON.stringify({ ops: plan.ops, inverse: plan.inverse }, null, 2))));
+  out.push(box);
+
+  // Recovery
+  if (rec) {
+    out.push(h("div", { class: "panel" }, h("h2", {}, "Recovery verifier"),
+      h("div", { class: "row" }, tick(rec.recovered, rec.recovered ? "recovered" : "not recovered"),
+        h("span", {}, rec.reason)),
+      h("div", { class: "samples", title: "one square per check (green = all affected services healthy)" },
+        ...(rec.samples || []).map((s) => h("span", {
+          style: `background:${s.healthy ? "var(--ok)" : "var(--bad)"}`,
+          title: `${new Date(s.t * 1000).toLocaleTimeString()} ${s.healthy ? "healthy" : JSON.stringify(s.problems)}` })))));
+  }
+
+  // Explanation + verifier
+  out.push(h("div", { class: "panel" }, h("h2", {}, "Explanation"),
+    h("p", { style: "margin-top:0" }, ans.hypothesis || "—"),
+    h("ol", { class: "claims" }, ...(ans.claims || []).map((c, i) => h("li", {},
+      h("span", {}, c.text), " ",
+      ...(c.evidence || []).flatMap((x) => [evChip(x), " "]),
+      (verdict.supported_claims || []).includes(i) ? h("span", { class: "badge ok" }, "supported")
+                                                     : h("span", { class: "badge bad" }, "unsupported")))),
+    h("div", { class: "row" }, h("span", { class: "muted" }, "Verifier:"), badge(verdict.status),
+      ...Object.entries(verdict.checks || {}).map(([k, v]) => tick(v, k))),
+    (verdict.failures || []).length ? h("ul", { class: "err" }, ...verdict.failures.map((f) => h("li", {}, f))) : null,
+    (diag.attempts || []).length > 1 ? h("div", { class: "muted", style: "margin-top:6px" },
+      `${diag.attempts.length} LLM attempts: ` + diag.attempts.map((a) => `${a.source} → ${a.verdict ? a.verdict.status : "error"}`).join(", ")) : null));
+
+  // Candidates
+  const max = Math.max(...cands.map((c) => c.score), 1e-9);
+  out.push(h("div", { class: "panel" }, h("h2", {}, "Ranked root-cause candidates"),
+    h("table", {}, h("tr", {}, ...["service", "score", "", "pagerank", "severity", "change ×", "onset ×", "evidence"].map((x) => h("th", {}, x))),
+      ...cands.map((c) => h("tr", {}, h("td", {}, h("b", {}, c.service)), h("td", { class: "mono" }, c.score.toFixed(3)),
+        h("td", { style: "width:120px" }, h("div", { class: "bar", style: `width:${(100 * c.score / max).toFixed(0)}%` })),
+        h("td", { class: "mono" }, c.pagerank), h("td", { class: "mono" }, c.severity),
+        h("td", { class: "mono" }, c.change_boost), h("td", { class: "mono" }, c.onset_bonus),
+        h("td", {}, ...c.evidence.flatMap((x) => [evChip(x), " "])))))));
+
+  // Evidence
+  out.push(h("div", { class: "panel" }, h("h2", {}, `Evidence (${ev.length})`),
+    h("table", {}, h("tr", {}, ...["id", "time", "type", "service", "summary"].map((x) => h("th", {}, x))),
+      ...ev.map((e) => h("tr", { id: "ev-" + e.id }, h("td", { class: "mono" }, e.id), h("td", { class: "mono" }, time(e.time)),
+        h("td", {}, h("span", { class: "badge info" }, e.type)), h("td", {}, e.service), h("td", {}, e.summary))))));
+
+  // Timeline
+  out.push(h("div", { class: "panel" }, h("h2", {}, "Timeline (audit trail)"),
+    h("ul", { class: "timeline" }, ...(d.timeline || []).map((t) =>
+      h("li", {}, h("span", { class: "mono" }, dt(t.time)), h("span", {}, badge(t.stage)), h("span", {}, t.detail))))));
+  return out;
+}
+
+if (location.hash.length > 1) selected = decodeURIComponent(location.hash.slice(1));
+refreshLists().then(() => selected && select(selected, true));
+setInterval(() => refreshLists().catch(() => {}), 3000);
+</script>
+</body>
+</html>

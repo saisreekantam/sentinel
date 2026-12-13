@@ -1,0 +1,33 @@
+- name: Check the cluster is reachable
+  kubernetes.core.k8s_cluster_info:
+    context: "{{ kube_context }}"
+  register: cluster
+  changed_when: false
+
+- name: Create namespaces
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ item }}"
+        labels:
+          app.kubernetes.io/part-of: sentinel
+  loop:
+    - "{{ shop_namespace }}"
+    - "{{ logging_namespace }}"
+
+- name: Check metrics-server is available (needed by HPA)
+  kubernetes.core.k8s_info:
+    context: "{{ kube_context }}"
+    kind: Deployment
+    namespace: kube-system
+    name: metrics-server
+  register: metrics_server
+
+- name: Warn if metrics-server is missing
+  ansible.builtin.debug:
+    msg: "metrics-server not found; HPA will not scale. On minikube: minikube -p {{ kube_context }} addons enable metrics-server"
+  when: metrics_server.resources | length == 0

@@ -1,0 +1,7 @@
+elastic_version: "8.15.3"
+elasticsearch_heap: 768m
+logstash_heap: 384m
+kibana_node_port: 30561
+# Index names. Sentinel's evidence graph queries shop-logs-*.
+shop_log_index: "shop-logs-%{+YYYY.MM.dd}"
+other_log_index: "k8s-logs-%{+YYYY.MM.dd}"

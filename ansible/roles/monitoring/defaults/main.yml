@@ -1,0 +1,13 @@
+prometheus_image: quay.io/prometheus/prometheus:v2.55.1
+prometheus_retention: 3d
+prometheus_node_port: 30090
+kube_state_metrics_image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.13.0
+grafana_image: grafana/grafana:11.3.1
+grafana_node_port: 30300
+
+# Thresholds for the baseline alert rules. These alerts are configuration 1
+# ("alerts + runbook") in Sentinel's benchmark, so keep them conventional.
+alert_error_ratio: 0.05      # > 5 % of requests are 5xx
+alert_p95_latency_s: 0.5     # p95 above 500 ms
+alert_memory_ratio: 0.9      # working set above 90 % of the limit
+alert_throttle_ratio: 0.5    # more than half of CPU periods throttled

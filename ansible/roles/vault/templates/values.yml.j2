@@ -1,0 +1,28 @@
+# Helm values for hashicorp/vault: one Vault server (file storage on a PVC)
+# plus the Agent Injector that writes secrets into pods at start-up.
+server:
+  standalone:
+    enabled: true
+  dataStorage:
+    enabled: true
+    size: 1Gi
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+ui:
+  enabled: true
+  serviceType: NodePort
+  serviceNodePort: {{ vault_ui_node_port }}
+injector:
+  enabled: true
+  replicas: 1
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+  # Every injected pod gets an init container; keep it small so it doesn't
+  # dominate scheduling (init requests count toward the pod's request).
+  agentDefaults:
+    cpuRequest: 25m
+    cpuLimit: 200m
+    memRequest: 32Mi
+    memLimit: 64Mi

@@ -1,0 +1,30 @@
+vault_chart_version: "0.34.1"
+vault_ui_node_port: 30820
+
+# Files under sentinel_state_dir (mode 0600, never in Git).
+vault_init_file: "{{ sentinel_state_dir }}/vault-init.json"
+jenkins_approle_file: "{{ sentinel_state_dir }}/jenkins-approle.json"
+
+# Optional: store Docker Hub credentials for Jenkins. Pass them once:
+#   DOCKERHUB_USERNAME=... DOCKERHUB_TOKEN=... ansible-playbook site.yml --tags vault
+dockerhub_username: "{{ lookup('env', 'DOCKERHUB_USERNAME') }}"
+dockerhub_token: "{{ lookup('env', 'DOCKERHUB_TOKEN') }}"
+
+# Who may read what. Each Kubernetes auth role binds service accounts to a policy.
+vault_policies:
+  shop-db: |
+    path "secret/data/shop/postgres" { capabilities = ["read"] }
+  grafana: |
+    path "secret/data/monitoring/grafana" { capabilities = ["read"] }
+  ci: |
+    path "secret/data/ci/*" { capabilities = ["read"] }
+
+vault_k8s_roles:
+  - name: shop-db
+    service_accounts: [orders, payments, inventory, postgres]
+    namespaces: ["{{ shop_namespace }}"]
+    policy: shop-db
+  - name: grafana
+    service_accounts: [grafana]
+    namespaces: ["{{ monitoring_namespace }}"]
+    policy: grafana

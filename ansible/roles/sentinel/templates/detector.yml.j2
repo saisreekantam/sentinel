@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sentinel-detector
+  namespace: {{ sentinel_namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-detector
+  namespace: {{ sentinel_namespace }}
+  labels: { app: sentinel-detector, app.kubernetes.io/part-of: sentinel }
+  annotations:
+    kubernetes.io/change-cause: "detector {{ detector_tag }}"
+spec:
+  # One scorer: it tracks open anomaly events, so replicas would duplicate them.
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { app: sentinel-detector }
+  template:
+    metadata:
+      labels: { app: sentinel-detector, app.kubernetes.io/version: "{{ detector_tag[:63] }}" }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: sentinel-detector
+      automountServiceAccountToken: false   # talks to Prometheus/ES over HTTP only
+      securityContext: { runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: detector
+          image: {{ registry }}/sentinel-detector:{{ detector_tag }}
+          imagePullPolicy: IfNotPresent
+          ports: [{ name: http, containerPort: 8000 }]
+          env:
+            - { name: PROM_URL, value: "http://prometheus.{{ monitoring_namespace }}:9090" }
+            - { name: ES_URL, value: "http://elasticsearch.{{ logging_namespace }}:9200" }
+          readinessProbe:
+            # Ready once it has scored a window successfully.
+            httpGet: { path: /readyz, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources: {{ detector_resources | to_json }}
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-detector
+  namespace: {{ sentinel_namespace }}
+  labels: { app: sentinel-detector }
+spec:
+  selector: { app: sentinel-detector }
+  ports: [{ name: http, port: 8000, targetPort: http }]

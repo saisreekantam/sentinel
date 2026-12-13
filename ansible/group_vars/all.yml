@@ -1,0 +1,20 @@
+kube_context: "{{ lookup('env', 'KUBE_CONTEXT') | default('sentinel', true) }}"
+
+registry: "{{ lookup('env', 'REGISTRY') | default('saivenkat1507', true) }}"
+# Jenkins passes the commit SHA; it is both the image tag and a pod label.
+image_tag: "{{ lookup('env', 'IMAGE_TAG') | default('latest', true) }}"
+git_sha: "{{ lookup('env', 'GIT_SHA') | default(image_tag, true) }}"
+build_number: "{{ lookup('env', 'BUILD_NUMBER') | default('0', true) }}"
+
+shop_namespace: shop
+logging_namespace: logging
+monitoring_namespace: monitoring
+vault_namespace: vault
+sentinel_namespace: sentinel
+
+# Local, never-committed state: Vault's unseal key and root token, and the
+# AppRole credentials Jenkins uses. Lives outside the repo (and outside the
+# Jenkins workspace) so every checkout shares it.
+sentinel_state_dir: "{{ lookup('env', 'SENTINEL_STATE_DIR') | default(lookup('env', 'HOME') ~ '/.sentinel', true) }}"
+
+# No credentials here: Vault generates and stores them (see roles/vault).

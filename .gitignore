@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+reports/*
+!reports/benchmark/
+reports/benchmark/*
+!reports/benchmark/results.md
+!reports/benchmark/results.jsonl
+!reports/hpa-scaling.csv
+.claude/
+.docker/
+.DS_Store
+.env
+*.retry
+
+# ML: data and models are versioned by DVC / MLflow, not Git
+ml/models/metadata.json
+ml/data/processed/
+mlruns/

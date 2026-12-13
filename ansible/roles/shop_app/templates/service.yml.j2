@@ -1,0 +1,156 @@
+{# Rendered once per item in shop_services. #}
+{% set svc = item %}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ svc.name }}-faults
+  namespace: {{ shop_namespace }}
+  labels: { app: {{ svc.name }}, sentinel.io/role: fault-config }
+  annotations:
+    # Ansible creates this once; the benchmark's fault injector edits it later.
+    sentinel.io/managed-by: fault-injector
+data:
+  faults.json: "{}"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ svc.name }}
+  namespace: {{ shop_namespace }}
+  labels: { app: {{ svc.name }} }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ svc.name }}
+  namespace: {{ shop_namespace }}
+  labels:
+    app: {{ svc.name }}
+    tier: app
+    app.kubernetes.io/part-of: sentinel-shop
+  annotations:
+    kubernetes.io/change-cause: "jenkins build {{ build_number }} commit {{ git_sha }}"
+spec:
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels: { app: {{ svc.name }} }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0   # never drop below desired capacity during a deploy
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: {{ svc.name }}
+        tier: app
+        app.kubernetes.io/version: "{{ git_sha[:63] }}"
+      annotations:
+        sentinel.io/git-sha: "{{ git_sha }}"
+        sentinel.io/build-number: "{{ build_number }}"
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+{% if svc.uses_db %}
+        # Vault Agent (init container) renders the DB URL into /vault/secrets.
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/agent-pre-populate-only: "true"
+        vault.hashicorp.com/agent-run-as-same-user: "true"
+        vault.hashicorp.com/role: shop-db
+        vault.hashicorp.com/agent-inject-secret-database-url: secret/data/shop/postgres
+        vault.hashicorp.com/agent-inject-perms-database-url: "0400"
+        vault.hashicorp.com/agent-inject-template-database-url: |
+          {% raw %}{{- with secret "secret/data/shop/postgres" -}}
+          postgresql+psycopg://{{ .Data.data.username }}:{{ .Data.data.password }}@postgres:5432/{{ .Data.data.database }}
+          {{- end -}}{% endraw %}
+
+{% endif %}
+    spec:
+      serviceAccountName: {{ svc.name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: {{ svc.name }}
+          image: {{ registry }}/sentinel-{{ svc.name }}:{{ image_tag }}
+          imagePullPolicy: IfNotPresent
+          ports: [{ name: http, containerPort: 8000 }]
+          env:
+            - { name: SERVICE_NAME, value: "{{ svc.name }}" }
+            - { name: GIT_SHA, value: "{{ git_sha }}" }
+            - { name: BUILD_NUMBER, value: "{{ build_number }}" }
+            - { name: FAULT_FILE, value: /etc/faults/faults.json }
+{% for k, v in (svc.env | default({})).items() %}
+            - { name: {{ k }}, value: "{{ v }}" }
+{% endfor %}
+{% if svc.uses_db %}
+            - { name: DATABASE_URL_FILE, value: /vault/secrets/database-url }
+{% endif %}
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            # Let endpoints update before shutdown so in-flight requests aren't cut off.
+            preStop: { exec: { command: ["sleep", "5"] } }
+          resources: {{ shop_resources | to_json }}
+          securityContext:
+            runAsUser: 10001   # the Vault injector copies this to its init container
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: faults, mountPath: /etc/faults, readOnly: true }
+      volumes:
+        - name: faults
+          configMap: { name: {{ svc.name }}-faults }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ svc.name }}
+  namespace: {{ shop_namespace }}
+  labels: { app: {{ svc.name }}, tier: app }
+spec:
+  selector: { app: {{ svc.name }} }
+{% if svc.name == 'frontend' %}
+  type: NodePort
+  ports: [{ name: http, port: 8000, targetPort: http, nodePort: {{ frontend_node_port }} }]
+{% else %}
+  ports: [{ name: http, port: 8000, targetPort: http }]
+{% endif %}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ svc.name }}
+  namespace: {{ shop_namespace }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ svc.name }} }
+  minReplicas: {{ svc.hpa.min }}
+  maxReplicas: {{ svc.hpa.max }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ svc.hpa.cpu }} }
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 120
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ svc.name }}
+  namespace: {{ shop_namespace }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: {{ svc.name }} }

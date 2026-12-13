@@ -1,0 +1,157 @@
+# HashiCorp Vault: install → initialise (first run) → unseal → configure.
+# Safe to re-run; after a cluster restart it just unseals Vault again.
+
+- name: Vault namespace
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ vault_namespace }}"
+        labels: { app.kubernetes.io/part-of: sentinel }
+
+- name: Local state directory (unseal key, AppRole credentials)
+  ansible.builtin.file:
+    path: "{{ sentinel_state_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Render Helm values
+  ansible.builtin.template:
+    src: values.yml.j2
+    dest: "{{ sentinel_state_dir }}/vault-values.yml"
+    mode: "0600"
+  register: vault_values
+
+- name: Is Vault already installed at this chart version?
+  ansible.builtin.command: >-
+    helm list --kube-context {{ kube_context }} -n {{ vault_namespace }} -f '^vault$' -o json
+  register: vault_release
+  changed_when: false
+
+- name: Install or upgrade Vault (Helm)
+  ansible.builtin.shell: |
+    helm repo add hashicorp https://helm.releases.hashicorp.com --force-update >/dev/null
+    helm upgrade --install vault hashicorp/vault --version {{ vault_chart_version }} \
+      --kube-context {{ kube_context }} -n {{ vault_namespace }} \
+      -f {{ vault_values.dest }} --server-side=false
+  when: >-
+    vault_values.changed
+    or (vault_release.stdout | from_json | selectattr('status', 'equalto', 'deployed')
+        | selectattr('chart', 'equalto', 'vault-' ~ vault_chart_version) | list | length) == 0
+
+# The pod only reports Ready once unsealed, so wait for the container to start.
+- name: Wait for the Vault server container
+  kubernetes.core.k8s_info:
+    context: "{{ kube_context }}"
+    kind: Pod
+    namespace: "{{ vault_namespace }}"
+    name: vault-0
+  register: vault_pod
+  until: >-
+    vault_pod.resources | length > 0
+    and (vault_pod.resources[0].status.containerStatuses | default([]) | selectattr('started', 'defined')
+         | selectattr('started') | list | length) > 0
+  retries: 60
+  delay: 5
+
+- name: Vault status
+  ansible.builtin.command: >-
+    kubectl --context {{ kube_context }} -n {{ vault_namespace }} exec vault-0 -c vault --
+    vault status -format=json
+  register: vault_status_raw
+  failed_when: vault_status_raw.rc == 1   # 2 just means sealed
+  changed_when: false
+  retries: 10
+  delay: 3
+  until: vault_status_raw.rc != 1
+
+- name: Parse status
+  ansible.builtin.set_fact:
+    vault_status: "{{ vault_status_raw.stdout | from_json }}"
+
+- name: Initialise Vault (first run only)
+  ansible.builtin.command: >-
+    kubectl --context {{ kube_context }} -n {{ vault_namespace }} exec vault-0 -c vault --
+    vault operator init -key-shares=1 -key-threshold=1 -format=json
+  register: vault_init
+  when: not vault_status.initialized
+  no_log: true
+
+- name: Save the unseal key and root token locally (mode 0600)
+  ansible.builtin.copy:
+    content: "{{ vault_init.stdout }}"
+    dest: "{{ vault_init_file }}"
+    mode: "0600"
+  when: not vault_status.initialized
+  no_log: true
+
+- name: Forget AppRole credentials issued by a previous Vault (new ones follow)
+  ansible.builtin.file:
+    path: "{{ jenkins_approle_file }}"
+    state: absent
+  when: not vault_status.initialized
+
+- name: Load the unseal key and root token
+  ansible.builtin.set_fact:
+    vault_keys: "{{ lookup('file', vault_init_file) | from_json }}"
+  no_log: true
+
+- name: Unseal Vault
+  ansible.builtin.command:
+    cmd: >-
+      kubectl --context {{ kube_context }} -n {{ vault_namespace }} exec -i vault-0 -c vault --
+      sh -c 'read k; vault operator unseal "$k" >/dev/null'
+    stdin: "{{ vault_keys.unseal_keys_b64[0] }}"
+  when: vault_status.sealed | default(true)
+  no_log: true
+
+- name: Configure engines, secrets, policies and auth roles
+  ansible.builtin.command:
+    cmd: >-
+      kubectl --context {{ kube_context }} -n {{ vault_namespace }} exec -i vault-0 -c vault --
+      sh -c 'read t; cat > /tmp/configure.sh; VAULT_TOKEN="$t" sh /tmp/configure.sh; rc=$?; rm -f /tmp/configure.sh; exit $rc'
+    stdin: "{{ vault_keys.root_token }}\n{{ lookup('template', 'configure.sh.j2') }}"
+  register: vault_configure
+  changed_when: "'CHANGED' in vault_configure.stdout"
+  no_log: true
+
+- name: What changed in Vault
+  ansible.builtin.debug:
+    msg: "{{ vault_configure.stdout_lines | select('match', '^CHANGED') | list or ['no changes'] }}"
+
+- name: Does Jenkins already have AppRole credentials?
+  ansible.builtin.stat:
+    path: "{{ jenkins_approle_file }}"
+  register: approle_file
+
+- name: Issue AppRole credentials for Jenkins
+  ansible.builtin.command:
+    cmd: >-
+      kubectl --context {{ kube_context }} -n {{ vault_namespace }} exec -i vault-0 -c vault --
+      sh -c 'read t; export VAULT_TOKEN="$t";
+      r=$(vault read -field=role_id auth/approle/role/jenkins/role-id);
+      s=$(vault write -f -field=secret_id auth/approle/role/jenkins/secret-id);
+      printf "{\"role_id\": \"%s\", \"secret_id\": \"%s\"}" "$r" "$s"'
+    stdin: "{{ vault_keys.root_token }}"
+  register: approle
+  when: not approle_file.stat.exists
+  no_log: true
+
+- name: Save Jenkins AppRole credentials (mode 0600)
+  ansible.builtin.copy:
+    content: "{{ approle.stdout }}"
+    dest: "{{ jenkins_approle_file }}"
+    mode: "0600"
+  when: not approle_file.stat.exists
+  no_log: true
+
+- name: Remind about Jenkins
+  ansible.builtin.debug:
+    msg: >-
+      New Jenkins AppRole credentials written to {{ jenkins_approle_file }}.
+      Add them to Jenkins as a "Username with password" credential with id
+      'vault-approle' (username = role_id, password = secret_id).
+  when: not approle_file.stat.exists

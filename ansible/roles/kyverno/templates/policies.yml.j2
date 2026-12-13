@@ -1,0 +1,141 @@
+# --- Platform policies: apply to everyone deploying into the shop -----------
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: shop-require-resources
+  annotations:
+    policies.kyverno.io/description: >-
+      HPA needs CPU requests to compute utilisation, and Sentinel's capacity
+      check needs requests and limits to predict whether a change fits.
+spec:
+  background: false
+  rules:
+    - name: containers-declare-resources
+      match:
+        any:
+          - resources: { kinds: [Pod], namespaces: [{{ shop_namespace }}] }
+      validate:
+        failureAction: Enforce
+        message: "Every container in the shop must set CPU and memory requests and a memory limit."
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  requests: { cpu: "?*", memory: "?*" }
+                  limits: { memory: "?*" }
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: shop-disallow-latest-tag
+  annotations:
+    policies.kyverno.io/description: >-
+      Images must be pinned (Jenkins tags them with the commit SHA) so every
+      running pod maps to exactly one commit, for rollbacks and root cause analysis.
+spec:
+  background: false
+  rules:
+    - name: pinned-image-tags
+      match:
+        any:
+          - resources: { kinds: [Pod], namespaces: [{{ shop_namespace }}] }
+      validate:
+        failureAction: Enforce
+        message: "Use a pinned image tag (the commit SHA), not ':latest' or no tag."
+        pattern:
+          spec:
+            containers:
+              - image: "*:* & !*:latest"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: shop-require-deploy-metadata
+  annotations:
+    policies.kyverno.io/description: >-
+      Sentinel's evidence graph links incidents to deploys through these fields.
+    pod-policies.kyverno.io/autogen-controllers: none
+spec:
+  background: false
+  rules:
+    - name: version-and-commit
+      match:
+        any:
+          - resources:
+              kinds: [Deployment]
+              namespaces: [{{ shop_namespace }}]
+              selector: { matchLabels: { tier: app } }
+      validate:
+        failureAction: Enforce
+        message: "App Deployments must carry the app.kubernetes.io/version label and sentinel.io/git-sha annotation on their pod template."
+        pattern:
+          spec:
+            template:
+              metadata:
+                labels: { app.kubernetes.io/version: "?*" }
+                annotations: { sentinel.io/git-sha: "?*" }
+---
+# --- Remediation guardrails: apply only to Sentinel's service account -------
+# RBAC already decides which verbs Sentinel has (see remediator.yml.j2).
+# These rules constrain what the changes may contain, which RBAC can't express.
+# Sentinel's pre-flight check sends each planned action as a server-side
+# dry-run, so a violation is caught before anything is executed.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: sentinel-remediation-guardrails
+  annotations:
+    pod-policies.kyverno.io/autogen-controllers: none
+spec:
+  background: false
+  rules:
+    - name: data-tier-is-human-only
+      match:
+        any:
+          - resources:
+              kinds: [Deployment, StatefulSet, Pod, PersistentVolumeClaim]
+              namespaces: [{{ shop_namespace }}]
+              operations: [UPDATE, DELETE]
+              selector: { matchLabels: { tier: data } }
+            subjects: &remediator
+              - { kind: ServiceAccount, name: {{ remediator_service_account }}, namespace: {{ sentinel_namespace }} }
+      validate:
+        failureAction: Enforce
+        message: "Sentinel may not modify or delete data-tier workloads (Postgres, Redis); escalate to a human."
+        deny: {}
+    - name: replica-ceiling-deployment
+      match:
+        any:
+          - resources: { kinds: [Deployment, Deployment/scale], namespaces: [{{ shop_namespace }}], operations: [UPDATE] }
+            subjects: *remediator
+      validate:
+        failureAction: Enforce
+        message: "Sentinel may scale a Deployment to at most {{ remediation_replica_ceiling }} replicas."
+        deny:
+          conditions:
+            any:
+              - { key: "{{ '{{' }} request.object.spec.replicas || `0` {{ '}}' }}", operator: GreaterThan, value: {{ remediation_replica_ceiling }} }
+    - name: replica-ceiling-hpa
+      match:
+        any:
+          - resources: { kinds: [HorizontalPodAutoscaler], namespaces: [{{ shop_namespace }}], operations: [UPDATE] }
+            subjects: *remediator
+      validate:
+        failureAction: Enforce
+        message: "Sentinel may not raise an HPA above {{ remediation_replica_ceiling }} replicas."
+        deny:
+          conditions:
+            any:
+              - { key: "{{ '{{' }} request.object.spec.maxReplicas {{ '}}' }}", operator: GreaterThan, value: {{ remediation_replica_ceiling }} }
+              - { key: "{{ '{{' }} request.object.spec.minReplicas || `1` {{ '}}' }}", operator: GreaterThan, value: {{ remediation_replica_ceiling }} }
+    - name: changes-reference-an-incident
+      match:
+        any:
+          - resources: { kinds: [Deployment, HorizontalPodAutoscaler], namespaces: [{{ shop_namespace }}], operations: [UPDATE] }
+            subjects: *remediator
+      validate:
+        failureAction: Enforce
+        message: "Every change Sentinel makes must carry the annotation sentinel.io/incident=<incident id> (audit trail)."
+        pattern:
+          metadata:
+            annotations: { sentinel.io/incident: "?*" }

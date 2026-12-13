@@ -1,0 +1,38 @@
+# Parameters for the DVC pipeline (ml/dvc.yaml). Changing any of these makes
+# `dvc repro` rerun the affected stages; MLflow logs them with every run.
+
+label:
+  onset_ignore_s: 90      # fault ConfigMap reload (~60 s) + 1-minute rate windows
+  tail_s: 30              # symptoms that outlast the clear by a window
+  recovery_ignore_s: 150  # rates and rollouts settling back to normal
+
+train:
+  model: forest+zscore    # forest+zscore | forest | zscore
+  n_estimators: 200
+  max_samples: 256
+  random_state: 42
+  z_ref: 4.0              # a robust z of 4 scores as 1.0 (≈ p99 of normal)
+  # Minimum robust std per feature, in the feature's own units. Without a
+  # floor, a signal that never moved in normal traffic would make any change
+  # infinitely anomalous.
+  scale_floors:
+    req_rate: 0.5
+    err_ratio: 0.01
+    log_p95_ms: 0.15
+    downstream_err_rate: 0.05
+    cpu_cores: 0.01
+    cpu_per_req: 0.003
+    mem_mb: 6.0
+    mem_slope_mb: 3.0
+    restarts: 0.1
+    not_ready: 0.1
+    error_log_ratio: 0.01
+    warn_logs: 2.0
+
+tune:
+  persistence: [1, 2, 3]  # consecutive windows above threshold before alarming
+  max_false_alarms_per_hour: 2.0   # on validation; best F1 within this budget
+
+gate:
+  min_f1: 0.6             # absolute floor for any detector we ship
+  min_improvement: 0.0    # vs the champion, re-scored on the same test set

@@ -1,0 +1,7 @@
+# Deploy the anomaly detector, run by the ML pipeline (Jenkinsfile.ml) after
+# the quality gate:   DETECTOR_TAG=model-v3-<sha> ansible-playbook detector.yml
+- name: Deploy Sentinel's detector
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - sentinel

@@ -1,0 +1,40 @@
+frontend_node_port: 30080
+
+# One entry per microservice. HPA bounds and resources are per service so
+# Sentinel's remediation planner can reason about capacity later.
+shop_services:
+  - name: frontend
+    replicas: 2
+    hpa: { min: 2, max: 6, cpu: 60 }
+    uses_db: false
+    env:
+      ORDERS_URL: http://orders:8000
+      INVENTORY_URL: http://inventory:8000
+  - name: orders
+    replicas: 2
+    hpa: { min: 2, max: 6, cpu: 60 }
+    uses_db: true
+    env:
+      INVENTORY_URL: http://inventory:8000
+      PAYMENTS_URL: http://payments:8000
+      DB_POOL_SIZE: "10"
+  - name: payments
+    replicas: 2
+    hpa: { min: 2, max: 5, cpu: 60 }
+    uses_db: true
+    env:
+      REDIS_URL: redis://redis:6379/0
+      DB_POOL_SIZE: "10"
+  - name: inventory
+    replicas: 2
+    hpa: { min: 2, max: 5, cpu: 60 }
+    uses_db: true
+    env:
+      REDIS_URL: redis://redis:6379/0
+      DB_POOL_SIZE: "10"
+
+shop_resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { cpu: 500m, memory: 256Mi }
+
+rollout_timeout: 240

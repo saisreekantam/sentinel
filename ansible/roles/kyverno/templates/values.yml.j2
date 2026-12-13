@@ -1,0 +1,21 @@
+# Helm values for kyverno/kyverno: admission controller only. Policies here
+# validate requests as they arrive, so the background, reports and cleanup
+# controllers aren't needed (and would cost ~500 MiB on a laptop cluster).
+admissionController:
+  replicas: 1
+  container:
+    resources:
+      requests: { cpu: 50m, memory: 96Mi }
+      limits: { memory: 384Mi }
+backgroundController: { enabled: false }
+cleanupController: { enabled: false }
+reportsController: { enabled: false }
+config:
+  webhooks:
+    # Only the shop namespace goes through Kyverno, so a Kyverno outage can't
+    # block the platform components (Vault, ELK, Prometheus) from restarting.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [{{ shop_namespace }}]

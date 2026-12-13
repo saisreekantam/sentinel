@@ -1,0 +1,57 @@
+# Kyverno admission controller, the shop policies, and Sentinel's remediation
+# identity (service account + RBAC) that the guardrail policies constrain.
+
+- name: Kyverno namespace
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ kyverno_namespace }}"
+        labels: { app.kubernetes.io/part-of: sentinel }
+
+- name: Render Helm values
+  ansible.builtin.template:
+    src: values.yml.j2
+    dest: "{{ sentinel_state_dir }}/kyverno-values.yml"
+    mode: "0600"
+  register: kyverno_values
+
+- name: Is Kyverno already installed at this chart version?
+  ansible.builtin.command: >-
+    helm list --kube-context {{ kube_context }} -n {{ kyverno_namespace }} -f '^kyverno$' -o json
+  register: kyverno_release
+  changed_when: false
+
+- name: Install or upgrade Kyverno (Helm)
+  ansible.builtin.shell: |
+    helm repo add kyverno https://kyverno.github.io/kyverno/ --force-update >/dev/null
+    helm upgrade --install kyverno kyverno/kyverno --version {{ kyverno_chart_version }} \
+      --kube-context {{ kube_context }} -n {{ kyverno_namespace }} \
+      -f {{ kyverno_values.dest }} --server-side=false --wait --timeout 6m
+  when: >-
+    kyverno_values.changed
+    or (kyverno_release.stdout | from_json | selectattr('status', 'equalto', 'deployed')
+        | selectattr('chart', 'equalto', 'kyverno-' ~ kyverno_chart_version) | list | length) == 0
+
+- name: Sentinel remediator service account and RBAC
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    apply: true
+    definition: "{{ lookup('template', 'remediator.yml.j2') | from_yaml_all | list }}"
+
+- name: Apply policies
+  kubernetes.core.k8s:
+    context: "{{ kube_context }}"
+    state: present
+    apply: true
+    definition: "{{ lookup('template', 'policies.yml.j2') | from_yaml_all | list }}"
+
+- name: Wait for policies to be ready
+  ansible.builtin.command: >-
+    kubectl --context {{ kube_context }} wait clusterpolicy --all
+    --for=condition=Ready --timeout=120s
+  changed_when: false

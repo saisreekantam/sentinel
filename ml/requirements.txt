@@ -1,0 +1,11 @@
+# Training / evaluation / MLOps tooling (host and Jenkins). The detector
+# service's runtime deps are in sentinel/detector/requirements.txt.
+numpy==2.1.3
+pandas==2.2.3
+scikit-learn==1.5.2
+joblib==1.4.2
+httpx==0.28.1
+pyyaml==6.0.2
+mlflow-skinny==2.19.0
+dvc==3.58.0
+pathspec<0.13  # dvc 3.58 breaks with pathspec 1.x

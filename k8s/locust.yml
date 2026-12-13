@@ -1,0 +1,78 @@
+# Locust load test against the storefront, run headless as a Job.
+#   scripts/load_test.sh        (applies this, records HPA scaling, prints the summary)
+# Runs in its own namespace, outside the shop's admission policies.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: loadtest
+  labels: { app.kubernetes.io/part-of: sentinel }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: locustfile
+  namespace: loadtest
+data:
+  locustfile.py: |
+    import random
+    from locust import HttpUser, between, task
+
+    class Shopper(HttpUser):
+        """Browses the storefront and sometimes buys, like a real visitor."""
+        wait_time = between(0.5, 2)
+
+        @task(6)
+        def browse(self):
+            self.client.get("/", name="GET /")
+
+        @task(2)
+        def buy(self):
+            card = "4000000000000000" if random.random() < 0.1 else "4242424242424242"
+            # /buy answers with a redirect back to the page; don't follow it,
+            # browse() already measures the page.
+            with self.client.post("/buy", name="POST /buy", allow_redirects=False, catch_response=True,
+                                  data={"product_id": random.randint(1, 6), "quantity": 1, "card_number": card}) as r:
+                if r.status_code in (302, 303):
+                    r.success()
+
+        @task(1)
+        def health(self):
+            self.client.get("/healthz", name="GET /healthz")
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: locust
+  namespace: loadtest
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: locust }
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: locust
+          image: locustio/locust:2.32.4
+          args:
+            - -f
+            - /mnt/locustfile.py
+            - --headless
+            - --host=http://frontend.shop:8000
+            - --users=$(USERS)
+            - --spawn-rate=$(SPAWN_RATE)
+            - --run-time=$(RUN_TIME)
+            - --only-summary
+            - --stop-timeout=10
+          env:
+            - { name: USERS, value: "120" }
+            - { name: SPAWN_RATE, value: "4" }
+            - { name: RUN_TIME, value: "4m" }
+          resources:
+            requests: { cpu: 200m, memory: 128Mi }
+            limits: { cpu: "1", memory: 256Mi }
+          volumeMounts: [{ name: locustfile, mountPath: /mnt }]
+      volumes:
+        - name: locustfile
+          configMap: { name: locustfile }

@@ -1,0 +1,6 @@
+# Image built by the ML pipeline (Jenkinsfile.ml) after the quality gate:
+# tag = model-v<registry version>-<git sha>.
+detector_tag: "{{ lookup('env', 'DETECTOR_TAG') | default('dev', true) }}"
+detector_resources:
+  requests: { cpu: 50m, memory: 192Mi }
+  limits: { cpu: 500m, memory: 512Mi }

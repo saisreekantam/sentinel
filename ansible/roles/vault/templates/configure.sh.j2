@@ -1,0 +1,52 @@
+#!/bin/sh
+# Runs inside the Vault pod with VAULT_TOKEN set. Idempotent: prints CHANGED
+# lines only when it actually modifies something.
+set -eu
+changed() { echo "CHANGED: $*"; }
+rand() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
+has() { vault "$1" list -format=json | grep -q "\"$2/\""; }
+
+# Engines
+has secrets secret     || { vault secrets enable -path=secret -version=2 kv >/dev/null; changed "kv-v2 enabled at secret/"; }
+has auth kubernetes    || { vault auth enable kubernetes >/dev/null; changed "kubernetes auth enabled"; }
+has auth approle       || { vault auth enable approle >/dev/null; changed "approle auth enabled"; }
+
+# Vault validates pod tokens against the API server it runs in.
+vault write auth/kubernetes/config \
+  kubernetes_host="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT}" >/dev/null
+
+# Secrets are generated here, once. Ansible never sees their values.
+vault kv get secret/shop/postgres >/dev/null 2>&1 || {
+  vault kv put secret/shop/postgres username=shop database=shop password="$(rand)" >/dev/null
+  changed "generated the Postgres password"; }
+vault kv get secret/monitoring/grafana >/dev/null 2>&1 || {
+  vault kv put secret/monitoring/grafana admin_user=admin admin_password="$(rand)" >/dev/null
+  changed "generated the Grafana admin password"; }
+{% if dockerhub_username and dockerhub_token %}
+if [ "$(vault kv get -field=token secret/ci/dockerhub 2>/dev/null || true)" != {{ dockerhub_token | quote }} ]; then
+  vault kv put secret/ci/dockerhub username={{ dockerhub_username | quote }} token={{ dockerhub_token | quote }} >/dev/null
+  changed "stored Docker Hub credentials"
+fi
+{% endif %}
+
+# Policies
+{% for name, hcl in vault_policies.items() %}
+cat > /tmp/policy.hcl <<'HCL'
+{{ hcl }}
+HCL
+if [ "$(vault policy read {{ name }} 2>/dev/null || true)" != "$(cat /tmp/policy.hcl)" ]; then
+  vault policy write {{ name }} /tmp/policy.hcl >/dev/null; changed "policy {{ name }}"
+fi
+{% endfor %}
+rm -f /tmp/policy.hcl
+
+# Kubernetes auth roles: service account → policy
+{% for r in vault_k8s_roles %}
+vault write auth/kubernetes/role/{{ r.name }} \
+  bound_service_account_names={{ r.service_accounts | join(',') }} \
+  bound_service_account_namespaces={{ r.namespaces | join(',') }} \
+  policies={{ r.policy }} ttl=1h >/dev/null
+{% endfor %}
+
+# Jenkins logs in with AppRole and may only read secret/ci/*.
+vault write auth/approle/role/jenkins token_policies=ci token_ttl=15m token_max_ttl=30m >/dev/null
