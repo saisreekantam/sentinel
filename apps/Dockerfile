@@ -1,10 +1,12 @@
+# syntax=docker/dockerfile:1
 # One Dockerfile for every shop service. Build from the apps/ directory:
 #   docker build --build-arg SERVICE=orders -t sentinel-orders apps/
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
+    PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN useradd --uid 10001 --create-home app
@@ -16,7 +18,9 @@ RUN test -n "$SERVICE" || (echo "--build-arg SERVICE=<name> is required" && fals
 # Dependencies first so code changes don't invalidate the pip layer.
 COPY shopcommon /tmp/shopcommon
 COPY ${SERVICE}/requirements.txt /tmp/requirements.txt
-RUN pip install /tmp/shopcommon -r /tmp/requirements.txt && rm -rf /tmp/shopcommon /tmp/requirements.txt
+# The pip cache mount survives between builds (and slow-network retries).
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install /tmp/shopcommon -r /tmp/requirements.txt && rm -rf /tmp/shopcommon /tmp/requirements.txt
 
 COPY ${SERVICE}/app ./app
 
