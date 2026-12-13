@@ -95,9 +95,11 @@ pipeline {
                         export DOCKER_CONFIG="$WORKSPACE/.docker"
                         mkdir -p "$DOCKER_CONFIG" && echo '{}' > "$DOCKER_CONFIG/config.json"
                         scripts/ci_vault_docker_login.sh
+                        # Retry: uploads can time out on a slow link; layers already sent are skipped.
+                        push() { for i in 1 2 3 4 5; do docker push -q "$1" && return 0; echo "push $1 failed (try $i), retrying"; sleep 15; done; return 1; }
                         for svc in $SERVICES; do
-                          docker push $REGISTRY/sentinel-$svc:$IMAGE_TAG
-                          docker push $REGISTRY/sentinel-$svc:latest
+                          push $REGISTRY/sentinel-$svc:$IMAGE_TAG
+                          push $REGISTRY/sentinel-$svc:latest
                         done
                         docker logout
                     '''
