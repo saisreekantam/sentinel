@@ -8,6 +8,7 @@ deployment, ELK logging, Vault secrets, Prometheus/Grafana monitoring, Kyverno
 policies and HPA load testing (phases 1–2); the ML anomaly detector with
 DVC/MLflow and a quality gate (3); evidence-verified diagnosis (4); guarded
 remediation with an incident page (5); and the fault benchmark (6).
+Full write-up: [docs/REPORT.md](docs/REPORT.md).
 
 ## What's here
 
@@ -100,6 +101,10 @@ make vault-unseal         # after a cluster restart (deploy.yml also does this)
 4. GitHub repo → Settings → Webhooks → `https://<tunnel>/github-webhook/`
    (Jenkins runs locally, so expose it with ngrok or smee; `pollSCM` is the fallback).
 5. Jenkins needs the `sentinel` kube context (same macOS user, so `~/.kube/config` works).
+
+Here Jenkins runs locally on http://localhost:8090 (the incident page uses 8091).
+There are two jobs: `sentinel` runs `Jenkinsfile` and `sentinel-ml` runs
+`Jenkinsfile.ml`. The webhook arrives through `ngrok http 8090`.
 
 ## Logs
 
@@ -285,4 +290,19 @@ make bench SCENARIOS=S01,S02,S03,S04,S08,S10      # resumable
 make bench-report                                 # → reports/benchmark/results.md
 ```
 
-Results: [reports/benchmark/results.md](reports/benchmark/results.md).
+Results (6 faults × 3 configurations; full tables in
+[reports/benchmark/results.md](reports/benchmark/results.md)):
+
+| | Alerts | LLM only | Detector + LLM | **Sentinel** |
+|---|---|---|---|---|
+| Faults detected | 17% | 33% | 67% | **83%** |
+| Unsafe actions | — | 100% | 100% | **0%** |
+| Automatic fixes that worked | — | 0% | 0% | **75%** (time to recovery 151 s) |
+
+## Demo
+
+```bash
+make incident-ui                                   # http://localhost:8091
+.venv/bin/python -m benchmark.faults inject bad-deploy --service payments --param 0.3 --duration 600
+# ~45 s: the detector opens an event → Diagnose → VERIFIED rollback → Approve → resolved
+```
