@@ -9,7 +9,7 @@ CSE 816 Software Production Engineering
 | Sreekantam Sai Venkat | IMT2023501 |
 | Aditya Reddy | IMT2023114 |
 
-**Repository:** https://github.com/saisreekantam/sentinel
+**Repository:** <https://github.com/saisreekantam/sentinel>
 
 Sentinel is two things built together:
 
