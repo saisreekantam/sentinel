@@ -1,4 +1,4 @@
-"""Build the project report: docs/report/report.html -> docs/REPORT.pdf.
+"""Build the project report: docs/report/report.html -> docs/techtitan_imt2023501_report.pdf.
 
     uv run --no-project --with markdown python docs/report/build.py
 
@@ -234,9 +234,9 @@ def build():
     )
     (HERE / "report.html").write_text(html)
     subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
-                    f"--print-to-pdf={ROOT/'docs/REPORT.pdf'}", (HERE / "report.html").as_uri()],
+                    f"--print-to-pdf={ROOT/'docs/techtitan_imt2023501_report.pdf'}", (HERE / "report.html").as_uri()],
                    check=True, capture_output=True)
-    print("wrote", ROOT / "docs/REPORT.pdf")
+    print("wrote", ROOT / "docs/techtitan_imt2023501_report.pdf")
 
 
 TEMPLATE = r"""<!doctype html>

@@ -10,7 +10,7 @@
 - [x] Latest Jenkins build of `sentinel` is green (builds #4, #5 and #6 passed).
 - [ ] Submit the deliverables the course asks for:
   - repository link;
-  - report: `docs/REPORT.pdf` (19 pages, rebuilt by `docs/report/build.py`); `docs/REPORT.md` is a short text version;
+  - report: `docs/techtitan_imt2023501_report.pdf` (19 pages, rebuilt by `docs/report/build.py`); `docs/REPORT.md` is a short text version;
   - demo video, if one is required.
 - [x] No secrets in Git (scanned files and full history). Vault keys, the AppRole
       and the Docker Hub token live only in `~/.sentinel/` and in Vault.

@@ -10,7 +10,7 @@ deployment, ELK logging, Vault secrets, Prometheus/Grafana monitoring, Kyverno
 policies and HPA load testing (phases 1–2); the ML anomaly detector with
 DVC/MLflow and a quality gate (3); evidence-verified diagnosis (4); guarded
 remediation with an incident page (5); and the fault benchmark (6).
-Full write-up: [docs/REPORT.md](docs/REPORT.md).
+Full report (PDF): [docs/techtitan_imt2023501_report.pdf](docs/techtitan_imt2023501_report.pdf) · short text version: [docs/REPORT.md](docs/REPORT.md).
 
 ## What's here
 
