@@ -9,6 +9,7 @@ reports/benchmark/*
 !reports/benchmark/results.md
 !reports/benchmark/results.jsonl
 !reports/hpa-scaling.csv
+!reports/hpa-scaling-120users.csv
 .claude/
 .docker/
 .DS_Store
