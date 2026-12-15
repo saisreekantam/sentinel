@@ -12,7 +12,7 @@
   - repository link;
   - report: `docs/REPORT.md`, with a PDF copy at `docs/REPORT.pdf`;
   - demo video, if one is required.
-- [ ] Make sure no secrets are in Git. Already checked: Vault keys, the AppRole
+- [x] No secrets in Git (scanned files and full history). Vault keys, the AppRole
       and the Docker Hub token live only in `~/.sentinel/` and in Vault.
 
 ## 2. Bring-up before the demo (about 10 min)
