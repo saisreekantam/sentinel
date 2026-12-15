@@ -5,12 +5,12 @@
 ## 1. Before submitting
 
 - [x] Repo is **public**: https://github.com/saisreekantam/sentinel
-- [ ] Commit and push the team names and this checklist. Do this **with the
+- [x] Commit and push the team names and this checklist. Do this **with the
       cluster running**, because the push triggers a Jenkins build.
-- [ ] Confirm the latest Jenkins build of `sentinel` is green (builds #4 and #5 passed).
+- [x] Latest Jenkins build of `sentinel` is green (builds #4, #5 and #6 passed).
 - [ ] Submit the deliverables the course asks for:
   - repository link;
-  - report: `docs/REPORT.md`, exported to PDF if a PDF is required;
+  - report: `docs/REPORT.md`, with a PDF copy at `docs/REPORT.pdf`;
   - demo video, if one is required.
 - [ ] Make sure no secrets are in Git. Already checked: Vault keys, the AppRole
       and the Docker Hub token live only in `~/.sentinel/` and in Vault.
