@@ -9,6 +9,8 @@ CSE 816 Software Production Engineering
 | Sreekantam Sai Venkat | IMT2023501 |
 | Aditya Reddy | IMT2023114 |
 
+**Repository:** https://github.com/saisreekantam/sentinel
+
 Sentinel is two things built together:
 
 1. **A complete DevOps pipeline** for a four-service shop: Git, Jenkins, Docker,
@@ -17,8 +19,8 @@ Sentinel is two things built together:
    an ML model, diagnoses the root cause with evidence that can be checked, and
    fixes the problem only when the fix is proven safe.
 
-The design is in [PROJECT.md](../PROJECT.md) and the run instructions are in
-[README.md](../README.md).
+The design is in [PROJECT.md](https://github.com/saisreekantam/sentinel/blob/main/PROJECT.md) and the run instructions are in
+[README.md](https://github.com/saisreekantam/sentinel/blob/main/README.md).
 
 ## 1. Mandatory requirements
 
@@ -145,7 +147,7 @@ every run. Every run starts from the same restored healthy snapshot.
 | Automatic fixes that worked | — | 0% | 0% | **75%** |
 | Mean time to recovery | manual | — | — | **151 s** |
 
-Full tables: [reports/benchmark/results.md](../reports/benchmark/results.md).
+Full tables: [reports/benchmark/results.md](https://github.com/saisreekantam/sentinel/blob/main/reports/benchmark/results.md).
 
 **What it shows:**
 - Without verification, an LLM acts confidently and wrongly. For example, it
