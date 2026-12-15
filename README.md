@@ -299,7 +299,7 @@ Results (6 faults × 3 configurations; full tables in
 |---|---|---|---|---|
 | Faults detected | 17% | 33% | 67% | **83%** |
 | Unsafe actions | — | 100% | 100% | **0%** |
-| Automatic fixes that worked | — | 0% | 0% | **75%** (time to recovery 151 s) |
+| Genuine automatic fixes | — | 0 | 0 | **2** (bad deploy, memory leak) |
 
 ## Demo
 

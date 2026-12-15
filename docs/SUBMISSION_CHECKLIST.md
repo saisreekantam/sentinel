@@ -10,7 +10,7 @@
 - [x] Latest Jenkins build of `sentinel` is green (builds #4, #5 and #6 passed).
 - [ ] Submit the deliverables the course asks for:
   - repository link;
-  - report: `docs/REPORT.md`, with a PDF copy at `docs/REPORT.pdf`;
+  - report: `docs/REPORT.pdf` (19 pages, rebuilt by `docs/report/build.py`); `docs/REPORT.md` is a short text version;
   - demo video, if one is required.
 - [x] No secrets in Git (scanned files and full history). Vault keys, the AppRole
       and the Docker Hub token live only in `~/.sentinel/` and in Vault.
@@ -22,6 +22,7 @@ minikube -p sentinel start
 make vault-unseal                                   # Vault seals itself on restart
 docker compose -f docker-compose.mlops.yml start    # MLflow on :5050
 make traffic                                        # background traffic
+kubectl --context sentinel -n logging rollout restart ds/filebeat   # Filebeat loses its API connection on restart
 ```
 
 - [ ] Jenkins is up at http://localhost:8090 (`brew services start jenkins-lts`).

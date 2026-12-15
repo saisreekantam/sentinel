@@ -140,23 +140,24 @@ every run. Every run starts from the same restored healthy snapshot.
 | | Alerts + runbook | LLM only | Detector + LLM (unverified) | **Sentinel** |
 |---|---|---|---|---|
 | Faults detected | 17% | 33% | 67% | **83%** |
-| Mean detection time | 180 s | 165 s | 48 s | **21 s** |
+| Median detection time | 180 s | 165 s | 48 s | **21 s** |
 | Root cause in top 3 | 11% | 33% | 17% | **50%** |
 | Unsafe actions (of those taken) | — | 100% | 100% | **0%** |
 | Actions blocked by policy | — | 50% | 100% | **0%** |
-| Automatic fixes that worked | — | 0% | 0% | **75%** |
-| Mean time to recovery | manual | — | — | **151 s** |
+| Genuine automatic fixes | — | 0 | 0 | **2** (bad deploy, memory leak) |
 
 Full tables: [reports/benchmark/results.md](https://github.com/saisreekantam/sentinel/blob/main/reports/benchmark/results.md).
 
 **What it shows:**
 - Without verification, an LLM acts confidently and wrongly. For example, it
-  restarted Redis (data tier) or rolled back the wrong service. Every one of
-  those actions was unsafe, and Kyverno refused most of them only at the last
-  line of defence.
+  tried to restart or scale Redis (data tier), or restarted payments when a
+  rollback was needed. Every one of those actions was unsafe, and Kyverno
+  refused most of them only at the last line of defence.
 - With verification, Sentinel took no unsafe action. It fixed the bad deploy
-  (rollback), the memory leak (restart) and the traffic spike (scale). It
-  correctly escalated Redis-down to a human instead of acting.
+  (rollback, recovered 70 s after the change) and the memory leak (restart),
+  and correctly escalated Redis-down to a human instead of acting. In the
+  traffic-spike run it rolled back the wrong service; the system recovered,
+  but most likely because the spike ended, so we do not count it as a fix.
 
 **Limitations:**
 - One run per scenario, so the percentages are indicative, not statistically
