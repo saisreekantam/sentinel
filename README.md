@@ -3,6 +3,8 @@
 Evidence-verified root cause analysis and safe remediation for Kubernetes,
 built on a complete DevOps pipeline. Project design: [PROJECT.md](PROJECT.md).
 
+**Team:** Sreekantam Sai Venkat (IMT2023501) · Aditya Reddy (IMT2023114)
+
 **Status: all six phases built.** The shop application, CI/CD, Kubernetes
 deployment, ELK logging, Vault secrets, Prometheus/Grafana monitoring, Kyverno
 policies and HPA load testing (phases 1–2); the ML anomaly detector with

@@ -2,6 +2,13 @@
 
 CSE 816 Software Production Engineering
 
+**Team:**
+
+| Name | Roll number |
+|---|---|
+| Sreekantam Sai Venkat | IMT2023501 |
+| Aditya Reddy | IMT2023114 |
+
 Sentinel is two things built together:
 
 1. **A complete DevOps pipeline** for a four-service shop: Git, Jenkins, Docker,
