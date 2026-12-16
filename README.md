@@ -3,7 +3,7 @@
 Evidence-verified root cause analysis and safe remediation for Kubernetes,
 built on a complete DevOps pipeline. Project design: [PROJECT.md](PROJECT.md).
 
-**Team:** Sreekantam Sai Venkat (IMT2023501) · Aditya Reddy (IMT2023114)
+**Team:** Sreekantam Sai Venkat (IMT2023501, [@saisreekantam](https://github.com/saisreekantam)) · Aditya Reddy (IMT2023114, [@Adityareddy106](https://github.com/Adityareddy106))
 
 **Status: all six phases built.** The shop application, CI/CD, Kubernetes
 deployment, ELK logging, Vault secrets, Prometheus/Grafana monitoring, Kyverno
@@ -300,6 +300,13 @@ Results (6 faults × 3 configurations; full tables in
 | Faults detected | 17% | 33% | 67% | **83%** |
 | Unsafe actions | — | 100% | 100% | **0%** |
 | Genuine automatic fixes | — | 0 | 0 | **2** (bad deploy, memory leak) |
+
+## Contributors
+
+| Name | Roll no. | GitHub |
+|---|---|---|
+| Sreekantam Sai Venkat | IMT2023501 | [@saisreekantam](https://github.com/saisreekantam) |
+| Aditya Reddy | IMT2023114 | [@Adityareddy106](https://github.com/Adityareddy106) |
 
 ## Demo
 
