@@ -41,7 +41,7 @@ LLM-based RCA agents already exist (e.g. HolmesGPT, KubeRCA). Sentinel's contrib
 | Observability | ELK (Filebeat → Logstash → Elasticsearch → Kibana) + Prometheus (+ Grafana for metrics) |
 | ML | One anomaly detection model, tracked in MLflow, data versioned with DVC |
 | RCA | Explainable graph-based ranker (personalised PageRank / MicroRCA-style) |
-| LLM | Local LLM (Ollama, Qwen) writes an evidence-cited incident explanation |
+| LLM | Local LLM (Ollama, `llama3.1:8b` by default; override with `SENTINEL_LLM`) writes an evidence-cited incident explanation |
 | Verification | Deterministic evidence verifier |
 | Remediation | Pre-flight safety check + human approval + recovery verifier |
 | Evaluation | 12 fault types, 4 configurations, identical initial conditions |
