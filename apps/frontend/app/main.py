@@ -18,7 +18,7 @@ from shopcommon.http import DownstreamError
 log = get_logger("frontend")
 
 # Edit this line and push to see the CI/CD pipeline roll out a visible change.
-STORE_BANNER = "Welcome to Sentinel Shop — winter sale: free shipping on every order!"
+STORE_BANNER = "Welcome to Sentinel Shop — viva demo day: deployed live by Jenkins!"
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 orders = ServiceClient("orders", os.environ.get("ORDERS_URL", "http://orders:8000"))
